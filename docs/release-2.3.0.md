@@ -65,5 +65,6 @@
      <img width="773" height="539" alt="image" src="https://github.com/user-attachments/assets/b46279c1-ce89-4d81-9d80-61296df91b25" />
 3. 다운로드한 `.dmg` 파일을 열고 `SoriSoop` 아이콘을 `Applications`(응용 프로그램) 폴더로 드래그해 설치한 뒤 실행합니다.
 4. **주의사항**:
+   - **지원 기기 (Intel Mac 미지원)**: macOS 버전은 **Apple Silicon(M1/M2/M3/M4) 전용**입니다. MLX 기반 ACE-Music V1 Flash 및 MPS GPU 가속은 Apple Silicon에서만 지원되며, Intel Mac용 설치 파일은 제공되지 않습니다.
    - **ACE-Music V1 Flash**는 최초 실행 시 모델 워밍업에 약 2분 이상 소요될 수 있으며, 통합 메모리 16GB 이상 환경을 권장합니다.
    - 내장 SSD 용량이 부족한 경우, 앱 실행 후 **`소리숲 설정 → 모델 저장 경로`** 에서 외장 SSD 경로를 먼저 지정한 뒤 모델을 설치하세요.
