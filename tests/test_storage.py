@@ -63,3 +63,14 @@ class StorageTests(unittest.TestCase):
             self.assertFalse(work_dir.exists())
             self.assertFalse(tmp_job.exists())
 
+    def test_custom_engine_root_routes_all_caches_to_external_folder(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.dict(os.environ, {}, clear=True), \
+                patch.object(storage, 'STORAGE', Path(folder) / 'app-data'), \
+                patch.object(storage, 'ENGINE_ROOT', Path(folder) / 'external-drive' / 'engines'):
+            storage.prepare()
+            expected_cache = (Path(folder) / 'external-drive' / 'engines' / '.cache').resolve()
+            for key in ('HF_HOME', 'HF_HUB_CACHE', 'UV_CACHE_DIR', 'UV_DATA_DIR', 'UV_PYTHON_INSTALL_DIR', 'TORCH_HOME', 'PIP_CACHE_DIR'):
+                self.assertTrue(Path(os.environ[key]).resolve().is_relative_to(expected_cache))
+            self.assertFalse(list((Path(folder) / 'external-drive' / 'engines').glob('.write-check-*')))
+

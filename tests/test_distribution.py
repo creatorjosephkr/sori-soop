@@ -49,6 +49,13 @@ class DistributionTests(unittest.TestCase):
         self.assertIn('download="${escapeHTML(filename)}.wav"', app_js)
         self.assertIn('download="${escapeHTML(filename)}.mp3"', app_js)
 
+    def test_build_includes_all_installer_scripts_and_flash_runtime(self):
+        root=Path(__file__).resolve().parent.parent
+        build_src=(root/'scripts/build_desktop.py').read_text(encoding='utf-8')
+        for script_name in set(installer.SCRIPTS.values()):
+            self.assertIn(repr(script_name), build_src)
+        self.assertIn("'song_flash_runtime.py'", build_src)
+
 class InstallerTests(unittest.TestCase):
     def test_only_known_components_and_no_install_during_generation(self):
         with self.assertRaises(ValueError):installer.start('../unknown')

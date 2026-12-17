@@ -106,9 +106,14 @@
         }
         $('close-expert-help').onclick=$('confirm-expert-help').onclick=()=>$('expert-help-dialog').close();
         const helpDialog=$('expert-help-dialog');
+        const isOutsideHelp=e=>{
+            if(e.target!==helpDialog||(e.clientX===0&&e.clientY===0))return false;
+            const box=helpDialog.getBoundingClientRect();
+            return e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom;
+        };
         let helpDownOnBackdrop=false;
-        helpDialog.addEventListener('mousedown',e=>{helpDownOnBackdrop=e.target===helpDialog;});
-        helpDialog.addEventListener('click',e=>{if(helpDownOnBackdrop&&e.target===helpDialog)helpDialog.close();helpDownOnBackdrop=false;});
+        helpDialog.addEventListener('mousedown',e=>{helpDownOnBackdrop=isOutsideHelp(e);});
+        helpDialog.addEventListener('click',e=>{if(helpDownOnBackdrop&&isOutsideHelp(e))helpDialog.close();helpDownOnBackdrop=false;});
         try{values=clean(JSON.parse(localStorage.getItem(STORAGE)||'null'));}catch(e){values={...DEFAULTS};}
         sync();
     }

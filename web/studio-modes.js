@@ -1,15 +1,26 @@
-/* UI mode (beginner / expert) and color theme (white / light-gray / dark-gray) controller. */
+/* UI mode (beginner / expert) and color theme (light / dark / system) controller. */
 (()=>{
     const $=id=>document.getElementById(id);
     const THEME_KEY='sorisoop-theme';
     const MODE_KEY='sorisoop-ui-mode';
     const TIP_KEY='sorisoop-tip-dismissed';
-    const THEMES=['white','light-gray','dark-gray'];
+    const THEMES=['light','dark','system'];
     const MODES=['beginner','expert'];
+    const darkMedia=window.matchMedia?window.matchMedia('(prefers-color-scheme: dark)'):null;
 
+    function normalizeThemePreference(raw){
+        if(THEMES.includes(raw))return raw;
+        if(raw==='dark-gray')return 'dark';
+        if(raw==='white'||raw==='light-gray')return 'light';
+        return 'system';
+    }
+    function resolveTheme(pref){
+        if(pref==='dark')return 'dark';
+        if(pref==='light')return 'light';
+        return darkMedia&&darkMedia.matches?'dark':'light';
+    }
     function currentTheme(){
-        const saved=localStorage.getItem(THEME_KEY);
-        return THEMES.includes(saved)?saved:'white';
+        return normalizeThemePreference(localStorage.getItem(THEME_KEY));
     }
     function currentMode(){
         const saved=localStorage.getItem(MODE_KEY);
@@ -17,16 +28,18 @@
     }
 
     function applyTheme(theme){
-        if(!THEMES.includes(theme))theme='white';
-        document.documentElement.dataset.theme=theme;
-        try{localStorage.setItem(THEME_KEY,theme);}catch(e){}
+        const pref=normalizeThemePreference(theme);
+        const resolved=resolveTheme(pref);
+        document.documentElement.dataset.themeMode=pref;
+        document.documentElement.dataset.theme=resolved;
+        try{localStorage.setItem(THEME_KEY,pref);}catch(e){}
         for(const btn of document.querySelectorAll('[data-theme-btn]')){
-            const active=btn.dataset.themeBtn===theme;
+            const active=btn.dataset.themeBtn===pref;
             btn.classList.toggle('is-active',active);
             btn.setAttribute('aria-pressed',String(active));
         }
-        fetch('/api/window-theme',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({theme})}).catch(()=>{});
-        window.dispatchEvent(new CustomEvent('sorisoop:themechange',{detail:{theme}}));
+        fetch('/api/window-theme',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({theme:resolved})}).catch(()=>{});
+        window.dispatchEvent(new CustomEvent('sorisoop:themechange',{detail:{theme:resolved,mode:pref}}));
     }
 
     function applyUiMode(uiMode){
@@ -142,10 +155,67 @@
         }
     }
 
+    function isOutsideDialog(dialog,e){
+        if(e.target!==dialog||(e.clientX===0&&e.clientY===0))return false;
+        const box=dialog.getBoundingClientRect();
+        return e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom;
+    }
+
     function bindBackdropClose(dialog){
         let downOnBackdrop=false;
-        dialog.addEventListener('mousedown',e=>{downOnBackdrop=e.target===dialog;});
-        dialog.addEventListener('click',e=>{if(downOnBackdrop&&e.target===dialog)dialog.close();downOnBackdrop=false;});
+        dialog.addEventListener('mousedown',e=>{downOnBackdrop=isOutsideDialog(dialog,e);});
+        dialog.addEventListener('click',e=>{
+            if(downOnBackdrop&&isOutsideDialog(dialog,e))dialog.close();
+            downOnBackdrop=false;
+        });
+    }
+
+    function initDraggableDialogs(){
+        for(const dialog of document.querySelectorAll('dialog')){
+            const handle=dialog.querySelector('.sponsor-heading, .privacy-topline')||dialog.querySelector('h2');
+            if(!handle||handle.dataset.dragBound==='1')continue;
+            handle.dataset.dragBound='1';
+            handle.classList.add('dialog-drag-handle');
+            let drag=null;
+            let offsetX=0,offsetY=0;
+
+            handle.addEventListener('mousedown',e=>{
+                if(e.button!==0)return;
+                if(e.target.closest('button, a, input, select, textarea, [role="button"]'))return;
+                const rect=dialog.getBoundingClientRect();
+                drag={startX:e.clientX,startY:e.clientY,baseX:offsetX,baseY:offsetY,rect};
+                handle.classList.add('is-dragging');
+                e.preventDefault();
+            });
+
+            window.addEventListener('mousemove',e=>{
+                if(!drag)return;
+                const dx=e.clientX-drag.startX;
+                const dy=e.clientY-drag.startY;
+                const minDx=-(drag.rect.right-80);
+                const maxDx=(window.innerWidth-80)-drag.rect.left;
+                const minDy=-drag.rect.top;
+                const maxDy=(window.innerHeight-60)-drag.rect.top;
+                const clampedDx=Math.max(minDx,Math.min(maxDx,dx));
+                const clampedDy=Math.max(minDy,Math.min(maxDy,dy));
+                offsetX=drag.baseX+clampedDx;
+                offsetY=drag.baseY+clampedDy;
+                dialog.style.transform=`translate(${Math.round(offsetX)}px, ${Math.round(offsetY)}px)`;
+            });
+
+            window.addEventListener('mouseup',()=>{
+                if(!drag)return;
+                drag=null;
+                handle.classList.remove('is-dragging');
+            });
+
+            dialog.addEventListener('close',()=>{
+                drag=null;
+                offsetX=0;offsetY=0;
+                dialog.style.transform='';
+                handle.classList.remove('is-dragging');
+            });
+        }
     }
 
     function initDialogs(){
@@ -162,12 +232,31 @@
 
         const gptDialog=$('chatgpt-lyrics-dialog');
         const openGpt=$('open-chatgpt-lyrics');
+        const openFlashGpt=$('open-flash-chatgpt-lyrics');
         const closeGpt=$('close-chatgpt-lyrics');
         const confirmGpt=$('confirm-chatgpt-lyrics');
-        if(gptDialog&&openGpt){
-            openGpt.onclick=()=>gptDialog.showModal();
+        if(gptDialog&&(openGpt||openFlashGpt)){
+            let gptOpener=openGpt||openFlashGpt;
+            const openGptDialog=(opener,targetEngine)=>{
+                gptOpener=opener;
+                gptDialog.dataset.targetEngine=targetEngine||'ace-step';
+                const helpEl=gptDialog.querySelector('.duration-help');
+                if(helpEl){
+                    helpEl.textContent=targetEngine==='ace-music-flash'
+                        ?'ACE-Music V1 Flash 형식에 맞춘 작사 요청문을 복사한 뒤 ChatGPT에 붙여넣어 가사를 만들어 보세요.'
+                        :'ACE-Step 형식에 맞춘 작사 요청문을 복사한 뒤 ChatGPT에 붙여넣어 가사를 만들어 보세요.';
+                }
+                const statusEl=$('lyric-tools-status');
+                if(statusEl)statusEl.textContent='';
+                const fallbackEl=$('lyric-request-fallback');
+                if(fallbackEl)fallbackEl.hidden=true;
+                gptDialog.showModal();
+            };
+            if(openGpt)openGpt.onclick=()=>openGptDialog(openGpt,'ace-step');
+            if(openFlashGpt)openFlashGpt.onclick=()=>openGptDialog(openFlashGpt,'ace-music-flash');
             if(closeGpt)closeGpt.onclick=()=>gptDialog.close();
             if(confirmGpt)confirmGpt.onclick=()=>gptDialog.close();
+            gptDialog.addEventListener('close',()=>gptOpener?.focus({preventScroll:true}));
             bindBackdropClose(gptDialog);
         }
 
@@ -189,6 +278,22 @@
         for(const btn of document.querySelectorAll('[data-theme-btn]')){
             btn.onclick=()=>applyTheme(btn.dataset.themeBtn);
         }
+        if(darkMedia){
+            const onSystemThemeChange=()=>{if(currentTheme()==='system')applyTheme('system');};
+            if(darkMedia.addEventListener)darkMedia.addEventListener('change',onSystemThemeChange);
+            else if(darkMedia.addListener)darkMedia.addListener(onSystemThemeChange);
+        }
+        const topbar=document.querySelector('header.topbar');
+        if(topbar){
+            topbar.addEventListener('dblclick',event=>{
+                if(event.target.closest('button,a,input,select,textarea,label,[role="button"]'))return;
+                fetch('/api/window-maximize',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>{});
+            });
+        }
+        $('quit-app-btn')?.addEventListener('click',()=>{
+            if(!window.confirm('소리숲 앱을 종료할까요?'))return;
+            fetch('/api/app-exit',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>{});
+        });
         for(const btn of document.querySelectorAll('[data-ui-mode-btn]')){
             btn.onclick=()=>applyUiMode(btn.dataset.uiModeBtn);
         }
@@ -234,6 +339,7 @@
         }
 
         initDialogs();
+        initDraggableDialogs();
         const eb=$('expert-body');
         if(eb){eb.hidden=false;$('expert-toggle')?.setAttribute('aria-expanded','true');}
         syncBeginnerView();
@@ -243,6 +349,7 @@
         applyTheme,
         applyUiMode,
         syncBeginnerView,
+        bindBackdropClose,
         getTheme:currentTheme,
         getMode:currentMode
     };

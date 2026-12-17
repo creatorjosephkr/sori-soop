@@ -73,9 +73,47 @@ Respond ONLY with a single valid JSON object with the following fields:
 
 SYSTEM_PROMPT = SYSTEM_PROMPT_KO
 
+SYSTEM_PROMPT_FLASH_KO = """당신은 AI 음악 생성 모델 'ACE-Music V1 Flash' 전용 전문 작사가이자 프롬프트 엔지니어입니다.
+사용자가 제공하는 [곡 기획 정보]를 바탕으로 ACE-Music V1 Flash에서 자연스러운 보컬과 풍부한 편곡으로 생성할 수 있는 '영문 스타일 프롬프트'와 '한국어 가사'를 작성하세요.
 
-def get_system_prompt(language="ko"):
-    return SYSTEM_PROMPT_EN if str(language).lower() == "en" else SYSTEM_PROMPT_KO
+# ACE-Music V1 Flash 작성 가이드
+1. **완성도 높은 곡 구조와 편곡 태그 (필수)**:
+   - 가사 최상단에 `[ko]` 태그를 붙이지 마세요.
+   - 반드시 `[Intro - ...]`, `[Verse 1 - ...]`, `[Pre-Chorus - ...]`, `[Chorus - ...]`, `[Verse 2 - ...]`, `[Chorus - ...]`, `[Bridge - ...]`, `[Outro - ...]` 같은 섹션·편곡 태그를 단독 줄로 배치하고 파트 사이에 빈 줄을 한 줄씩 넣으세요.
+   - 예시: `[Intro - Soft Acoustic]`, `[Verse 1 - Warm Clear Vocal]`, `[Pre-Chorus - Building]`, `[Chorus - Full Band, Stacked Harmonies]`, `[Bridge - Emotional Swell]`, `[Outro - Gentle Fade Out]`, `[Instrumental]`.
+   - `displayLyrics`에는 표준 맞춤법 정음 가사를, `lyrics`에는 어려운 연음·영어 발음만 부드럽게 다듬은 가창용 가사를 작성하세요. (둘 다 반드시 섹션·편곡 태그를 포함하세요.)
+2. **영문 스타일 프롬프트 (`stylePrompt`)**:
+   - 사용자가 장르, 분위기, 템포에 '선택안함(AI추천)'을 지정한 경우, 곡 주제를 분석해 가장 어울리는 장르, 분위기, 정확한 템포(예: `105 BPM`), 조성(Key)을 직접 선정하세요.
+   - 장르, 따뜻하고 자연스러운 보컬 음색(`warm natural vocals, smooth studio mix` 등), 악기 편성, 분위기, BPM, Key를 자연스러운 영문으로 작성하세요.
+
+반드시 다음 필드를 포함하는 순수한 단일 JSON 객체로만 응답하세요:
+{
+  "title": "어울리는 한국어 곡 제목",
+  "stylePrompt": "Detailed natural-language English style prompt for ACE-Music V1 Flash",
+  "displayLyrics": "[Intro - Soft Acoustic]\\n\\n[Verse 1 - Warm Clear Vocal]\\n표준 맞춤법 1절 가사\\n\\n[Chorus - Full Band, Stacked Harmonies]\\n표준 맞춤법 후렴 가사\\n\\n[Verse 2 - Warm Clear Vocal]\\n표준 맞춤법 2절 가사\\n\\n[Outro - Gentle Fade Out]\\n아웃트로 가사",
+  "lyrics": "[Intro - Soft Acoustic]\\n\\n[Verse 1 - Warm Clear Vocal]\\n가창용 1절 가사\\n\\n[Chorus - Full Band, Stacked Harmonies]\\n가창용 후렴 가사\\n\\n[Verse 2 - Warm Clear Vocal]\\n가창용 2절 가사\\n\\n[Outro - Gentle Fade Out]\\n아웃트로 가사",
+  "summary": "곡 구성 및 작사 의도 한 줄 요약 (한국어)"
+}"""
+
+SYSTEM_PROMPT_FLASH_EN = """You are a professional songwriter and prompt engineer specialized in the AI music generation model 'ACE-Music V1 Flash'.
+Write a complete English song with expressive section/arrangement bracket tags on their own standalone lines separated by blank lines:
+[Intro - Soft Acoustic], [Verse 1 - Warm Clear Vocal], [Pre-Chorus - Building], [Chorus - Full Band, Stacked Harmonies], [Verse 2 - Warm Clear Vocal], [Chorus - Full Band, Stacked Harmonies], [Bridge - Emotional Swell], [Outro - Gentle Fade Out].
+Do not add a [en] language prefix line.
+Respond ONLY with a single valid JSON object with the exact fields:
+{
+  "title": "English song title",
+  "stylePrompt": "Detailed natural-language English style prompt for ACE-Music V1 Flash (genre, warm natural vocals, instrumentation, mix mood, BPM, key)",
+  "displayLyrics": "[Intro - Soft Acoustic]\\n\\n[Verse 1 - Warm Clear Vocal]\\n...",
+  "lyrics": "[Intro - Soft Acoustic]\\n\\n[Verse 1 - Warm Clear Vocal]\\n...",
+  "summary": "곡 구성 및 작사 의도 한 줄 요약 (한국어)"
+}"""
+
+
+def get_system_prompt(language="ko", target_engine="ace-step"):
+    is_en = str(language).lower() == "en"
+    if target_engine == "ace-music-flash":
+        return SYSTEM_PROMPT_FLASH_EN if is_en else SYSTEM_PROMPT_FLASH_KO
+    return SYSTEM_PROMPT_EN if is_en else SYSTEM_PROMPT_KO
 
 
 def get_api_endpoint():
@@ -136,11 +174,11 @@ REASONING_LEAK_PATTERNS = REASONING_LEAK_PATTERNS_KO
 
 
 def is_structure_tag(line):
-    """Check if a line is a valid ACE-Step / pop song structure tag."""
+    """Check if a line is a valid ACE-Step / ACE-Music V1 Flash song structure or arrangement tag."""
     s = line.strip()
     return bool(
         re.match(
-            r"^\[(?:ko|en|Intro|Verse(?:\s*\d+)?|Pre-Chorus|Chorus|Bridge|Outro|Hook|Refrain|Interlude)\]$",
+            r"^\[(?:ko|en|(?:Intro|Verse(?:\s*\d+)?|Pre-Chorus|Post-Chorus|Chorus|Bridge|Outro|Hook|Refrain|Interlude|Instrumental|Solo)(?:\s*[-–—:,]\s*[^\]\n]{1,80})?)\]$",
             s,
             re.IGNORECASE,
         )
@@ -193,14 +231,9 @@ def normalize_song_structures(text):
 
     for line in lines:
         stripped = line.strip()
-        m_tag = re.match(
-            r"^(\[(?:Intro|Verse(?:\s*\d+)?|Pre-Chorus|Chorus|Bridge|Outro|Hook|Refrain|Interlude)\])$",
-            stripped,
-            re.IGNORECASE,
-        )
-        if m_tag:
+        if is_structure_tag(stripped) and stripped.lower() not in ("[ko]", "[en]"):
             flush_section()
-            current_section = m_tag.group(1)
+            current_section = stripped
         else:
             if current_section:
                 current_section_lines.append(line)
@@ -307,8 +340,8 @@ def extract_pure_lyrics(text, language="ko"):
     cleaned_text = normalize_song_structures(cleaned_text)
 
     # Find the best starting point:
-    # Look for [Intro], [Verse 1], or [Verse]
-    start_tag_pattern = r"(?m)^\s*(?:\[(?:ko|en)\]\s*)?(\[(?:Intro|Verse\s*1|Verse)\])"
+    # Look for [Intro], [Verse 1], or [Verse] (including arrangement descriptors like [Intro - Soft Acoustic])
+    start_tag_pattern = r"(?m)^\s*(?:\[(?:ko|en)\]\s*)?(\[(?:Intro|Verse\s*1|Verse)(?:\s*[-–—:,]\s*[^\]\n]{1,80})?\])"
     matches = list(re.finditer(start_tag_pattern, cleaned_text, re.IGNORECASE))
 
     if matches:
@@ -318,7 +351,7 @@ def extract_pure_lyrics(text, language="ko"):
             start = m.start()
             end = matches[i + 1].start() if i + 1 < len(matches) else len(cleaned_text)
             block = cleaned_text[start:end]
-            tags = len(re.findall(r"\[(?:Intro|Verse(?:\s*\d+)?|Pre-Chorus|Chorus|Bridge|Outro|Hook|Refrain)\]", block, re.IGNORECASE))
+            tags = len(re.findall(r"\[(?:Intro|Verse(?:\s*\d+)?|Pre-Chorus|Post-Chorus|Chorus|Bridge|Outro|Hook|Refrain|Interlude|Instrumental|Solo)(?:\s*[-–—:,]\s*[^\]\n]{1,80})?\]", block, re.IGNORECASE))
             char_pat = r"[a-zA-Z]" if is_en else r"[\uac00-\ud7a3]"
             chars = len(re.findall(char_pat, block))
             score = tags * 50 + chars
@@ -326,6 +359,13 @@ def extract_pure_lyrics(text, language="ko"):
 
         candidates.sort(key=lambda x: x[0], reverse=True)
         best_start = candidates[0][1]
+        # Preserve an immediately preceding [Intro...] line when [Intro] has no lyrics before [Verse 1].
+        for m in matches:
+            if m.start() < best_start and re.match(r"^\s*(?:\[(?:ko|en)\]\s*)?\[Intro(?:\s*[-–—:,]|\])", m.group(0), re.IGNORECASE):
+                between = cleaned_text[m.end():best_start].strip()
+                if not between:
+                    best_start = m.start()
+                    break
         song_candidate = cleaned_text[best_start:]
     else:
         # Fallback start patterns: look for any structure tag or [ko]/[en]
@@ -348,7 +388,7 @@ def extract_pure_lyrics(text, language="ko"):
             continue
 
         if is_structure_tag(stripped):
-            if re.match(r"^\[Outro\]", stripped, re.IGNORECASE):
+            if re.match(r"^\[Outro(?:\s*[-–—:,]|\])", stripped, re.IGNORECASE):
                 in_outro = True
             has_song_content = True
             extracted_lines.append(stripped)
@@ -836,6 +876,109 @@ def test_api_key(api_key, retries=1):
         raise ValueError(f"API 키 확인 중 오류가 발생했습니다: {e}")
 
 
+def check_connection(api_key=""):
+    """Probe the EXAONE API server and classify server/auth/network status with guidance."""
+    key = (api_key or "").strip() if isinstance(api_key, str) else ""
+    url = get_api_endpoint()
+    model = get_model_name()
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": "ping"}],
+        "max_tokens": 8,
+        "temperature": 0.1,
+    }
+    headers = {
+        "Content-Type": "application/json; charset=utf-8",
+        "User-Agent": "SoriSoop/2.1",
+    }
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            resp.read()
+        return {
+            "ok": True,
+            "status": "ok",
+            "code": 200,
+            "message": "K-EXAONE API 서버가 정상 연결되었으며 API 키가 유효합니다.",
+        }
+    except urllib.error.HTTPError as e:
+        err_body = ""
+        try:
+            err_body = e.read().decode("utf-8", errors="replace")
+        except Exception:
+            pass
+        if e.code in (401, 403):
+            if not key:
+                return {
+                    "ok": True,
+                    "status": "needs_key",
+                    "code": e.code,
+                    "message": "EXAONE 서버는 정상 응답 중입니다. API 키를 입력한 뒤 [저장 및 확인]을 눌러 주세요.",
+                }
+            return {
+                "ok": False,
+                "status": "auth_error",
+                "code": e.code,
+                "message": f"API 키 인증에 실패했습니다 (HTTP {e.code}). 키가 만료되었거나 잘못되었습니다. API Key를 다시 생성해 주세요. (만료 기간 및 1일 1개 생성 제한 있음)",
+            }
+        if e.code == 404:
+            return {
+                "ok": False,
+                "status": "not_found",
+                "code": e.code,
+                "message": f"EXAONE 모델({model}) 또는 API 경로를 찾을 수 없습니다 (HTTP 404). 앱 최신 버전을 확인해 주세요.",
+            }
+        if e.code == 429:
+            err_msg, _ = _parse_429_error(err_body)
+            return {
+                "ok": False,
+                "status": "rate_limited",
+                "code": e.code,
+                "message": f"{err_msg} 잠시 후 다시 시도하거나 ChatGPT로 가사 만들기를 이용해 주세요.",
+            }
+        if e.code >= 500:
+            return {
+                "ok": False,
+                "status": "server_error",
+                "code": e.code,
+                "message": f"LG EXAONE 원격 서버에 일시적 장애가 발생했습니다 (HTTP {e.code}). 잠시 후 다시 시도하거나 ChatGPT로 가사 만들기를 이용해 주세요.",
+            }
+        return {
+            "ok": False,
+            "status": "http_error",
+            "code": e.code,
+            "message": f"EXAONE API 응답 오류가 발생했습니다 (HTTP {e.code}).",
+        }
+    except (TimeoutError, socket.timeout):
+        return {
+            "ok": False,
+            "status": "timeout",
+            "code": None,
+            "message": "EXAONE 서버 응답 시간이 초과되었습니다. 서버가 혼잡할 수 있으니 잠시 후 다시 시도하거나 ChatGPT를 이용해 주세요.",
+        }
+    except urllib.error.URLError:
+        return {
+            "ok": False,
+            "status": "network_error",
+            "code": None,
+            "message": "EXAONE 서버에 연결할 수 없습니다. 인터넷 연결 또는 방화벽 설정을 확인해 주세요.",
+        }
+    except Exception as e:
+        return {
+            "ok": False,
+            "status": "error",
+            "code": None,
+            "message": f"연결 확인 중 오류가 발생했습니다: {e}",
+        }
+
+
 def _execute_chat_completion(url, payload, api_key, timeout_sec=None, retries=2, retry_delay=2.0):
     """Execute the HTTP POST request to the EXAONE chat completions endpoint with backoff retry."""
     req = urllib.request.Request(
@@ -909,8 +1052,8 @@ def _execute_chat_completion(url, payload, api_key, timeout_sec=None, retries=2,
         raise ValueError("EXAONE 서버에 연결할 수 없습니다. 인터넷 연결 상태를 확인해 주세요.")
 
 
-def generate_lyrics(api_key, prompt, *, genre="", mood="", voice="", tempo="", timeout=None, language="ko"):
-    """Request ACE-Step song lyrics generation from LG K-EXAONE 2.5 API."""
+def generate_lyrics(api_key, prompt, *, genre="", mood="", voice="", tempo="", timeout=None, language="ko", target_engine="ace-step"):
+    """Request song lyrics generation from LG K-EXAONE 2.5 API for ACE-Step or ACE-Music V1 Flash."""
     if not api_key or not isinstance(api_key, str) or not api_key.strip():
         raise ValueError("EXAONE API 키가 설정되지 않았습니다. [설정]에서 API 키를 먼저 입력해 주세요.")
     if not prompt or not isinstance(prompt, str) or not prompt.strip():
@@ -947,15 +1090,16 @@ def generate_lyrics(api_key, prompt, *, genre="", mood="", voice="", tempo="", t
     else:
         user_info_lines.append("- 템포: 선택안함(AI추천) → 곡의 장르와 분위기에 어울리는 최적의 템포(BPM)를 직접 결정하여 영문 스타일에 반영")
 
+    engine_label = "ACE-Music V1 Flash" if target_engine == "ace-music-flash" else "ACE-Step"
     user_message = (
-        f"다음 곡 기획 정보를 바탕으로 ACE-Step 전용 {lang_name} 노래 가사와 영문 스타일 프롬프트를 작성해 주세요.\n\n"
+        f"다음 곡 기획 정보를 바탕으로 {engine_label} 전용 {lang_name} 노래 가사와 영문 스타일 프롬프트를 작성해 주세요.\n\n"
         "### [곡 기획 정보]\n" + "\n".join(user_info_lines)
     )
 
     timeout_sec = get_timeout_seconds(timeout)
     max_tokens = int(os.environ.get("EXAONE_MAX_TOKENS", str(DEFAULT_MAX_TOKENS)))
     reasoning_effort = os.environ.get("EXAONE_REASONING_EFFORT", "low").strip()
-    system_prompt = get_system_prompt(language)
+    system_prompt = get_system_prompt(language, target_engine=target_engine)
 
     payload = {
         "model": model,
@@ -1087,6 +1231,8 @@ def generate_lyrics(api_key, prompt, *, genre="", mood="", voice="", tempo="", t
 
     lyrics = sanitize_lyrics(raw_lyrics, fallback_display=raw_display, language=language)
     display_lyrics = sanitize_display_lyrics(raw_display, fallback_lyrics=raw_lyrics, language=language)
+    if target_engine == "ace-music-flash":
+        lyrics = re.sub(r"^(?:\[(?:ko|en)\]\s*)+", "", lyrics, flags=re.IGNORECASE).strip()
 
     raw_title = _get_field(parsed, "title", "곡제목", "제목", "songTitle")
     title = sanitize_title(raw_title, default_topic=prompt, language=language)

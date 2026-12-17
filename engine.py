@@ -4,6 +4,7 @@ import os
 import platform
 import re
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -11,10 +12,12 @@ import wave
 import translation
 import song_runtime
 import song_duration
+import song_flash_runtime
+import storage
 from audio_processing import validate_peak_db, wav_peak_db
 from pathlib import Path
 
-from app_paths import ROOT, ENGINE_ROOT, background_options
+from app_paths import ROOT, ENGINE_ROOT, background_options, bootstrap_python, uv_path
 BASE = ENGINE_ROOT / 'stable-audio-3' / 'optimized'
 DATA = Path(os.environ.get('LOCAL_MUSIC_DATA', str(Path.home() / '.local-music-studio')))
 GUARD = threading.Lock()
@@ -121,6 +124,74 @@ def song_paths():
     python = folder / ('.venv/Scripts/python.exe' if platform.system() == 'Windows' else '.venv/bin/python')
     return folder, python, ROOT / 'runners' / 'song.py'
 
+def song_flash_paths():
+    folder = ENGINE_ROOT / 'ace-music-flash'
+    return folder, Path(sys.executable), ROOT / 'runners' / 'song_flash.py'
+
+
+def song_flash_command(script, extra_args):
+    """Build a Python runner command that works both from source and inside frozen app bundles."""
+    if not getattr(sys, 'frozen', False):
+        return [str(sys.executable), '-u', str(script), *extra_args]
+    python = bootstrap_python()
+    if python:
+        return [python, '-u', str(script), *extra_args]
+    return [uv_path(), 'run', '--no-project', '--python', '3.11', str(script), *extra_args]
+
+
+def generate_flash_abc(prompt, lyrics='', options=None):
+    """Generate an editable ABC notation score draft using ACE-Music-V1-Flash."""
+    if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 2000:
+        raise ValueError('음악 설명을 1~2000자로 입력하세요.')
+    opts = song_flash_runtime.normalize_options(options)
+    folder, python, script = song_flash_paths()
+    if not script.exists() or not song_flash_runtime.ready(folder):
+        raise RuntimeError('ACE-Music V1 Flash 엔진이 설치되지 않았습니다. 준비 상태에서 먼저 설치해 주세요.')
+    prompt_text = prompt.strip()
+    if translation.has_korean(prompt_text):
+        if not translation.ready():
+            raise ValueError('로컬 한영 번역 모델이 설치되지 않았습니다. 음악 설명을 영어로 입력하세요.')
+        prompt_text = translation.translate(prompt_text)
+    seed = opts['seed'] if opts.get('seed') is not None else int.from_bytes(os.urandom(4), 'big') % (2**31)
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix='sorisoop-flash-abc-') as tmp_dir:
+        tmp = Path(tmp_dir)
+        req_path = tmp / 'request.json'
+        out_path = tmp / 'score.abc'
+        req_payload = {
+            'prompt': prompt.strip(),
+            'generationPrompt': prompt_text,
+            'lyrics': '' if opts.get('instrumental') else (lyrics or '').strip(),
+            'seed': seed,
+            'settings': {'mode': 'song-flash', 'model': 'ace-music-flash', 'songFlash': opts},
+        }
+        req_path.write_text(json.dumps(req_payload, ensure_ascii=False), encoding='utf-8')
+        try:
+            proc = subprocess.run(
+                song_flash_command(script, ['--phase', 'abc', '--request', str(req_path), '--out', str(out_path)]),
+                cwd=folder if folder.is_dir() else ROOT,
+                env={
+                    **os.environ,
+                    **storage.cache_env(),
+                    'LOCAL_MUSIC_ENGINES': str(ENGINE_ROOT),
+                    'PYTHONUNBUFFERED': '1',
+                    'HF_HUB_DISABLE_TELEMETRY': '1',
+                    'DO_NOT_TRACK': '1',
+                },
+                capture_output=True,
+                text=True,
+                timeout=900,
+                **background_options(),
+            )
+        except subprocess.TimeoutExpired as err:
+            song_flash_runtime.stop_active_song(folder)
+            raise RuntimeError('ABC 악보 초안 생성 시간이 초과되었습니다. 모델 초기화 직후에는 잠시 후 다시 시도해 주세요.') from err
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or 'ABC 악보 생성 실패').strip()
+            raise RuntimeError(detail[:500])
+        score = out_path.read_text(encoding='utf-8').strip() if out_path.is_file() else (proc.stdout or '').strip()
+        return {'abcScore': score, 'seed': seed}
+
 def planner_ready(quality='light'):return song_runtime.planner_ready(ENGINE_ROOT/'ace-step',quality)
 
 def sa3_model_ready(backend,model='small-music'):
@@ -131,6 +202,9 @@ def ready(backend, model='small-music'):
     if model == 'ace-step':
         folder, python, script = song_paths()
         return python.exists() and script.exists() and song_runtime.models_ready(folder) and (platform.system()!='Windows' or song_runtime.ready(folder, backend))
+    if model == 'ace-music-flash':
+        folder, _, script = song_flash_paths()
+        return script.exists() and song_flash_runtime.ready(folder)
     folder, python, script = engine_paths(backend)
     return python.exists() and script.exists()
 
@@ -408,16 +482,19 @@ def start(settings, prompt, available=None, lyrics='', language='ko', title='', 
         raise ValueError('로컬 한영 번역 모델이 설치되지 않았습니다. setup_translation.py로 설치하거나 음악 설명을 영어로 입력하세요.')
     mode = settings['mode']
     song = mode == 'song'
-    instrumental = song and settings.get('instrumental', False)
+    flash = mode == 'song-flash'
+    instrumental = (song or flash) and settings.get('instrumental', False)
     if type(instrumental) is not bool:
         raise ValueError('Instrumental 옵션을 확인하세요.')
     if instrumental:
-        if song_duration.automatic(settings):
+        if song and song_duration.automatic(settings):
             raise ValueError('연주곡은 길이를 직접 지정해 주세요.')
         lyrics = ''
         language = 'unknown'
     if song and settings['model'] != 'ace-step':
         raise ValueError('배경음악에는 Small-Music, 보컬 노래에는 ACE-Step을 선택하세요.')
+    if flash and settings['model'] != 'ace-music-flash':
+        raise ValueError('ACE-Music V1 Flash 모드에는 ace-music-flash 모델을 선택하세요.')
     if mode == 'bgm' and settings['model'] not in ('small-music', 'medium'):
         raise ValueError('배경음악에는 Small-Music 또는 Medium 모델을 선택하세요.')
     if mode == 'sfx' and settings['model'] != 'small-sfx':
@@ -432,6 +509,25 @@ def start(settings, prompt, available=None, lyrics='', language='ko', title='', 
         if not song or settings['model'] != 'ace-step':
             raise ValueError('노래 다듬기는 ACE-Step 노래 모드에서만 사용할 수 있습니다.')
         normalized_edit, edit_source_job = validate_edit_spec(edit_spec)
+    if flash:
+        flash_opts = song_flash_runtime.normalize_options(settings.get('songFlash'))
+        if instrumental:
+            flash_opts['instrumental'] = True
+        elif not isinstance(lyrics, str):
+            raise ValueError('노래 가사 형식이 올바르지 않습니다.')
+        elif len(lyrics) > 8000:
+            raise ValueError('노래 가사는 8000자 이내로 입력하세요.')
+        elif not lyrics.strip():
+            flash_opts['instrumental'] = True
+            instrumental = True
+        settings['songFlash'] = flash_opts
+        settings['instrumental'] = bool(flash_opts['instrumental'])
+        if flash_opts['durationMode'] == 'manual' and flash_opts['seconds'] is not None:
+            settings['seconds'] = flash_opts['seconds']
+        else:
+            settings['seconds'] = None
+        if language not in ('ko', 'en', 'ja', 'zh', 'unknown'):
+            language = 'unknown'
     if song:
         if settings.get('songQuality','light') not in song_runtime.PLANNERS:raise ValueError('노래 품질 모델을 확인하세요.')
         import song_expert
@@ -480,10 +576,18 @@ def start(settings, prompt, available=None, lyrics='', language='ko', title='', 
         if ACTIVE:
             raise ValueError('이미 생성 중입니다. 완료하거나 취소한 후 다시 시도하세요.')
         ident=uuid.uuid4().hex
+        job_seed = settings.get('songFlash', {}).get('seed') if flash else None
+        if job_seed is None:
+            job_seed = int.from_bytes(os.urandom(4),'big') % (2**31)
+        runtime_rev = 'ace-music-v1-flash' if flash else (ROOT/('song-engine-version.txt' if song else 'engines-version.txt')).read_text(encoding='utf-8').strip()
         job={'id':ident,'createdAt':time.time(),'status':'queued','title':title.strip(),'prompt':prompt.strip(),
-             'settings':dict(settings),'runtimeRevision':(ROOT/('song-engine-version.txt' if song else 'engines-version.txt')).read_text(encoding='utf-8').strip(),'seed':int.from_bytes(os.urandom(4),'big') % (2**31), 'elapsedSeconds':None}
+             'settings':dict(settings),'runtimeRevision':runtime_rev,'seed':job_seed, 'elapsedSeconds':None}
         if negative_prompt.strip():
             job['negativePrompt']=negative_prompt.strip()
+        if flash:
+            job.update(lyrics='' if instrumental else lyrics.strip(), language='unknown' if instrumental else language)
+            if settings.get('songFlash', {}).get('abcScore'):
+                job['abcScore'] = settings['songFlash']['abcScore']
         if song:
             submitted_lyrics = '' if instrumental else lyrics.strip()
             saved_lyrics = submitted_lyrics
@@ -601,7 +705,14 @@ def run(job):
     global ACTIVE, PROCESS, CURRENT
     started=time.monotonic()
     song = job['settings']['model'] == 'ace-step'
-    folder, python, script = song_paths() if song else engine_paths(job['settings']['backend'])
+    flash = job['settings']['model'] == 'ace-music-flash'
+    if flash:
+        folder, python, script = song_flash_paths()
+        folder.mkdir(parents=True, exist_ok=True)
+    elif song:
+        folder, python, script = song_paths()
+    else:
+        folder, python, script = engine_paths(job['settings']['backend'])
     out=DATA/'audio'/(job['id']+'.wav'); out.parent.mkdir(parents=True,exist_ok=True)
     log=DATA/'jobs'/(job['id']+'.log')
     try:
@@ -617,12 +728,24 @@ def run(job):
             decoder = 'same-l' if model_id == 'medium' and job['settings']['backend'] == 'apple' else 'same-s'
             neg_prompt = (job.get('generationNegativePrompt') or job.get('negativePrompt') or '').strip()
             neg_args = ['--negative-prompt', neg_prompt, '--cfg', '2.0'] if neg_prompt else []
-            args = ([str(python), '-u', str(script), '--request', str(DATA/'jobs'/(job['id']+'.json')),
-                     '--out', str(out), '--progress', str(DATA/'jobs'/(job['id']+'.progress.json'))] if song else
-                    [str(python),'-u',str(script),'--dit',dit,'--decoder',decoder,
-                     '--prompt',job.get('generationPrompt',job['prompt']),'--seconds',str(job['settings']['seconds']),
-                     '--seed',str(job['seed']),'--out',str(out),*neg_args])
-            if not song and script.name in ('sa3_mlx.py', 'sa3_tflite.py'):
+            if flash:
+                args = song_flash_command(
+                    script,
+                    [
+                        '--request', str(DATA/'jobs'/(job['id']+'.json')),
+                        '--out', str(out),
+                        '--score-out', str(DATA/'audio'/(job['id']+'.abc')),
+                        '--progress', str(DATA/'jobs'/(job['id']+'.progress.json')),
+                    ],
+                )
+            elif song:
+                args = [str(python), '-u', str(script), '--request', str(DATA/'jobs'/(job['id']+'.json')),
+                        '--out', str(out), '--progress', str(DATA/'jobs'/(job['id']+'.progress.json'))]
+            else:
+                args = [str(python),'-u',str(script),'--dit',dit,'--decoder',decoder,
+                        '--prompt',job.get('generationPrompt',job['prompt']),'--seconds',str(job['settings']['seconds']),
+                        '--seed',str(job['seed']),'--out',str(out),*neg_args]
+            if not song and not flash and script.name in ('sa3_mlx.py', 'sa3_tflite.py'):
                 args=[str(python),'-u',str(ROOT/'runners'/'bgm.py'),'--script',str(script),'--peak-db',str(job['settings']['peakDb']),*args[3:]]
         with stream:
             is_workshop_edit = bool(song and job.get('editSpec'))
@@ -632,7 +755,7 @@ def run(job):
                     if job.get('cancelRequested'):break
                     command=args+['--phase',phase] if phase else args
                     PROCESS=subprocess.Popen(command,cwd=folder,stdout=stream,stderr=subprocess.STDOUT,
-                        env={**os.environ,'HF_HUB_DISABLE_TELEMETRY':'1','DO_NOT_TRACK':'1','HF_HUB_DISABLE_XET':'1',**({'HF_HUB_OFFLINE':'1'} if song else {})},**background_options())
+                        env={**os.environ,**storage.cache_env(),'LOCAL_MUSIC_ENGINES':str(ENGINE_ROOT),'PYTHONUNBUFFERED':'1','HF_HUB_DISABLE_TELEMETRY':'1','DO_NOT_TRACK':'1','HF_HUB_DISABLE_XET':'1',**({'HF_HUB_OFFLINE':'1'} if song else {})},**background_options())
                 try:
                     code=PROCESS.wait(timeout=max(.01,1800-(time.monotonic()-started)))
                 except subprocess.TimeoutExpired:
@@ -658,8 +781,11 @@ def run(job):
                         raise ValueError('다듬은 노래 길이가 지원 범위(5~600초)를 벗어났습니다.')
                     if abs(duration - target_dur) > 3.0:
                         raise ValueError('다듬은 노래 길이가 예상 길이와 다릅니다.')
-                elif song_duration.automatic(job['settings']):
-                    if not 10<=duration<=600:raise ValueError('자동으로 생성한 노래 길이가 지원 범위를 벗어났습니다.')
+                elif song_duration.automatic(job['settings']) or job['settings'].get('seconds') is None:
+                    min_dur = 5 if flash else 10
+                    if not min_dur<=duration<=600:raise ValueError('자동으로 생성한 노래 길이가 지원 범위를 벗어났습니다.')
+                elif flash:
+                    if not 5<=duration<=605:raise ValueError('생성한 노래 길이가 지원 범위를 벗어났습니다.')
                 elif abs(duration-job['settings']['seconds'])>1:raise ValueError('결과 길이가 요청과 다릅니다.')
             job['outputPeakDb']=wav_peak_db(out)
             if job['outputPeakDb'] is not None and job['outputPeakDb'] > job['settings'].get('peakDb', -8) + 0.01:
@@ -668,6 +794,21 @@ def run(job):
             apply_wav_metadata(out, title=job.get('title') or job.get('prompt'))
             job['status']='completed'; job['audioUrl']='/audio/'+job['id']+'.wav'
             job['durationSeconds']=round(duration,2)
+            if flash:
+                abc_path = DATA / 'audio' / (job['id'] + '.abc')
+                abc_text = ''
+                if abc_path.is_file():
+                    try:
+                        abc_text = abc_path.read_text(encoding='utf-8').strip()
+                    except OSError:
+                        abc_text = ''
+                if not abc_text:
+                    abc_text = ((job.get('settings') or {}).get('songFlash') or {}).get('abcScore', '').strip()
+                    if abc_text:
+                        abc_path.write_text(abc_text, encoding='utf-8')
+                if abc_text:
+                    job['abcScore'] = abc_text
+                    job['abcUrl'] = '/audio/' + job['id'] + '.abc'
             plan_path=DATA/'jobs'/(job['id']+'.plan.json')
             if song and plan_path.exists():
                 job['composition']=json.loads(plan_path.read_text(encoding='utf-8'))
@@ -695,10 +836,19 @@ def run(job):
             save(job); ACTIVE=None; PROCESS=None; CURRENT=None
 
 def cancel():
+    stop_flash = False
     with GUARD:
         if not ACTIVE: return
-        if CURRENT is not None: CURRENT['cancelRequested']=True
+        if CURRENT is not None:
+            CURRENT['cancelRequested']=True
+            stop_flash = (CURRENT.get('settings') or {}).get('model') == 'ace-music-flash'
         if PROCESS and PROCESS.poll() is None: PROCESS.terminate()
+    if stop_flash:
+        threading.Thread(
+            target=song_flash_runtime.stop_active_song,
+            args=(ENGINE_ROOT / 'ace-music-flash',),
+            daemon=True,
+        ).start()
 
 def rename_result(ident, title):
     if not isinstance(ident, str) or not re.fullmatch(r'[a-f0-9]{32}', ident):
@@ -818,7 +968,7 @@ def _trash_entries():
             job = {}
         settings = job.get('settings') if isinstance(job.get('settings'), dict) else {}
         mode = settings.get('mode', 'bgm') if job else 'unknown'
-        kind = ('instrumental' if settings.get('instrumental') else 'song') if mode == 'song' else mode
+        kind = ('instrumental' if settings.get('instrumental') else 'song') if mode in ('song', 'song-flash') else mode
         files = [path for path in folder.rglob('*') if not path.is_symlink() and path.is_file()]
         entries.append({'id': folder.name, 'title': str(job.get('title') or job.get('prompt') or '제목 없는 결과'),
                         'kind': kind, 'deletedAt': folder.stat().st_mtime,

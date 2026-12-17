@@ -97,9 +97,16 @@
     laterBtn.onclick=()=>dialog.close();
     document.getElementById('close-update-dialog')?.addEventListener('click',()=>dialog.close());
     dialog.addEventListener('close',()=>opener?.focus({preventScroll:true}));
-    dialog.addEventListener('click',event=>{
+    const isOutsideUpdateDialog=e=>{
+        if(e.target!==dialog||(e.clientX===0&&e.clientY===0))return false;
         const box=dialog.getBoundingClientRect();
-        if(event.target===dialog&&(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom))dialog.close();
+        return e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom;
+    };
+    let downOnUpdateBackdrop=false;
+    dialog.addEventListener('mousedown',event=>{downOnUpdateBackdrop=isOutsideUpdateDialog(event);});
+    dialog.addEventListener('click',event=>{
+        if(downOnUpdateBackdrop&&isOutsideUpdateDialog(event))dialog.close();
+        downOnUpdateBackdrop=false;
     });
     downloadBtn.onclick=async()=>{
         downloadBtn.disabled=true;

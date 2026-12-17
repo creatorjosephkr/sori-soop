@@ -45,7 +45,7 @@ const escapeHTML=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 async function api(url,body){const r=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const data=await r.json();if(!r.ok)throw Error(data.error||'요청에 실패했습니다.');return data;}
 function recommendation(){const s=state.system;const hasNvidia=Boolean(s.gpu&&s.gpu.some(g=>g.vramGB>=5.5));const low=(s.ramGB||0)<12||(s.availableGB!==null&&s.availableGB<4);const recBackend=s.appleSilicon?'apple':((hasNvidia&&mode==='song')?'cuda':'cpu');return {model:mode==='song'?'ace-step':(mode==='sfx'?'small-sfx':bgmModelChoice),backend:recBackend,seconds:mode==='sfx'?3:((low||mode==='song')?30:60)};}
 function applyRecommendation(){const r=recommendation();for(const k of ['model','backend'])$(k).value=r[k];const m=state.models[r.model];$('seconds').min=m.minSeconds??10;$('seconds').max=m.maxSeconds;$('seconds').value=durationOverrides[mode]??r.seconds;}
-function render(){if(!state)return;const auto=$('policy').value==='auto';$('backend').disabled=auto;for(const opt of $('backend').options){if(opt.value==='apple')opt.hidden=!state.system.appleSilicon;else if(opt.value==='cuda')opt.hidden=!state.system.gpu?.some(g=>g.vramGB>=5.5);}$('model').disabled=auto&&mode!=='bgm';for(const opt of $('model').options){const match=state.models[opt.value]?.mode===mode;opt.hidden=auto&&!match;opt.disabled=auto&&!match;}$('seconds').disabled=false;$('bgm').classList.toggle('selected',mode==='bgm');$('song').classList.toggle('selected',mode==='song');$('sfx').classList.toggle('selected',mode==='sfx');$('bgm-instrumental-help').hidden=mode!=='bgm';renderSongType();$('song-instrumental-wrap').hidden=mode!=='song';$('lyrics-wrap').hidden=mode!=='song'||songInstrumental();if($('song-lyric-tools-wrap'))$('song-lyric-tools-wrap').hidden=mode!=='song'||songInstrumental();if($('song-reference-wrap'))$('song-reference-wrap').hidden=mode!=='song';window.MusicPresets?.setMode(songInstrumental()?'bgm':mode);const m=state.models[$('model').value]||state.models['small-music'];const minSec=m.minSeconds??10;$('seconds').min=minSec;$('seconds').max=m.maxSeconds;if(+$('seconds').value<minSec)$('seconds').value=minSec;if(+$('seconds').value>m.maxSeconds)$('seconds').value=m.maxSeconds;renderDurationInput();if($('min'))$('min').textContent=minSec+'초';$('max').textContent='모델 최대 '+m.maxSeconds+'초';const r=recommendation();$('basis').textContent=r.basis||'사양 기반 · 실측 전';const warnings=[];if(!songAutoDuration()&&+$('seconds').value>r.seconds)warnings.push('초기 권장 길이를 초과했습니다. 메모리 부족이나 처리 지연 가능성을 실기기에서 확인해야 합니다.');if(mode==='song'&&!songInstrumental()&&!songAutoDuration())warnings.push('가사를 직접 입력하고 짧은 노래부터 시작하세요. '+(state.system.ramGB<12?'8GB급 환경에서는 안정적인 실행을 보장할 수 없습니다.':'30~60초부터 실제 실행 검증이 필요합니다.'));if(mode==='song'&&!songInstrumental()&&!songAutoDuration()&&$('lyrics').value.replace(/\[[^\]]*\]/g,'').replace(/\s/g,'').length>+$('seconds').value*4)warnings.push('현재 길이에 비해 가사가 많습니다. 일부 가사가 생략될 수 있으니 자동 길이를 선택하거나 길이를 늘려 주세요.');if(mode==='song'&&!m.vocals)warnings.push('선택한 모델은 가사 기반 노래를 지원하지 않습니다. ACE-Step을 선택하세요.');if(mode!=='song'&&m.mode!==mode)warnings.push(mode==='sfx'?'효과음 만들기에는 Small-SFX 모델을 선택하세요.':'배경음악 만들기에는 Small-Music 또는 Medium 모델을 선택하세요.');if($('backend').value==='apple'&&!state.system.appleSilicon)warnings.push('Apple Silicon이 감지되지 않았습니다. CPU 실행 방식을 선택하세요.');if($('backend').value==='cuda'&&!state.system.gpu?.some(g=>g.vramGB>=5.5))warnings.push('NVIDIA GPU 가속(CUDA)에 필요한 외장 그래픽이 감지되지 않았습니다. CPU를 선택하세요.');if(state.system.availableGB!==null&&state.system.availableGB<3)warnings.push('가용 메모리가 적습니다. 다른 앱을 종료하고 다시 진단하세요.');const warningHTML=warnings.map(w=>`<div class="warning">${escapeHTML(w)}</div>`).join('');if($('warnings').innerHTML!==warningHTML)$('warnings').innerHTML=warningHTML;$('save').disabled=false;}
+function render(){if(!state)return;const auto=$('policy').value==='auto';$('backend').disabled=auto;for(const opt of $('backend').options){if(opt.value==='apple')opt.hidden=!state.system.appleSilicon;else if(opt.value==='cuda')opt.hidden=!state.system.gpu?.some(g=>g.vramGB>=5.5);}$('model').disabled=auto&&mode!=='bgm';for(const opt of $('model').options){const match=state.models[opt.value]?.mode===mode;opt.hidden=auto&&!match;opt.disabled=auto&&!match;}$('seconds').disabled=false;$('bgm').classList.toggle('selected',mode==='bgm');$('song').classList.toggle('selected',mode==='song');$('sfx').classList.toggle('selected',mode==='sfx');$('bgm-instrumental-help').hidden=mode!=='bgm';renderSongType();$('song-instrumental-wrap').hidden=mode!=='song';$('lyrics-wrap').hidden=mode!=='song'||songInstrumental();if($('song-lyric-tools-wrap'))$('song-lyric-tools-wrap').hidden=mode!=='song'||songInstrumental();if($('song-reference-wrap'))$('song-reference-wrap').hidden=mode!=='song';window.MusicPresets?.setMode(songInstrumental()?'bgm':mode);const m=state.models[$('model').value]||state.models['small-music'];const minSec=m.minSeconds??10;$('seconds').min=minSec;$('seconds').max=m.maxSeconds;if(+$('seconds').value<minSec)$('seconds').value=minSec;if(+$('seconds').value>m.maxSeconds)$('seconds').value=m.maxSeconds;renderDurationInput();if($('min'))$('min').textContent=minSec+'초';$('max').textContent='모델 최대 '+m.maxSeconds+'초';const r=recommendation();$('basis').textContent=r.basis||'사양 기반 · 실측 전';const warnings=[];if(!songAutoDuration()&&+$('seconds').value>r.seconds)warnings.push('초기 권장 길이를 초과했습니다. 메모리 부족이나 처리 지연 가능성을 실기기에서 확인해야 합니다.');if(mode==='song'&&!songInstrumental()&&!songAutoDuration())warnings.push('가사를 직접 입력하고 짧은 노래부터 시작하세요. '+(state.system.ramGB<12?'8GB급 환경에서는 안정적인 실행을 보장할 수 없습니다.':'30~60초부터 실제 실행 검증이 필요합니다.'));if(mode==='song'&&!songInstrumental()&&!songAutoDuration()&&$('lyrics').value.replace(/\[[^\]]*\]/g,'').replace(/\s/g,'').length>+$('seconds').value*4)warnings.push('현재 길이에 비해 가사가 많습니다. 일부 가사가 생략될 수 있으니 자동 길이를 선택하거나 길이를 늘려 주세요.');if(mode==='song'&&!m.vocals)warnings.push('선택한 모델은 가사 기반 노래를 지원하지 않습니다. ACE-Step을 선택하세요.');if(mode!=='song'&&m.mode!==mode)warnings.push(mode==='sfx'?'효과음 만들기에는 Small-SFX 모델을 선택하세요.':'배경음악 만들기에는 Small-Music 또는 Medium 모델을 선택하세요.');if($('backend').value==='apple'&&!state.system.appleSilicon)warnings.push('Apple Silicon이 감지되지 않았습니다. CPU 실행 방식을 선택하세요.');if($('backend').value==='cuda'&&!state.system.gpu?.some(g=>g.vramGB>=5.5))warnings.push('NVIDIA GPU 가속(CUDA)에 필요한 외장 그래픽이 감지되지 않았습니다. CPU를 선택하세요.');if(state.system.availableGB!==null&&state.system.availableGB<3)warnings.push('가용 메모리가 적습니다. 다른 앱을 종료하고 다시 진단하세요.');const warningHTML=warnings.map(w=>`<div class="warning">${escapeHTML(w)}</div>`).join('');if($('warnings').innerHTML!==warningHTML)$('warnings').innerHTML=warningHTML;$('save').disabled=false;window.SongFlash?.sync(state,mode,activeJob);}
 async function refresh(initial=false){try{$('refresh').disabled=true;const next=await api('/api/status');state=next;if(initial){mode=['bgm','song','sfx'].includes(next.settings.mode)?next.settings.mode:'bgm';if(next.settings.model==='medium')bgmModelChoice='medium';instrumentalSelected=next.settings.instrumental===true;$('song-quality').value=next.settings.songQuality==='quality'?'quality':'light';$('peak-db').value=next.settings.peakDb??-8;if(next.settings.songExpert)window.ExpertSettings.load(next.settings.songExpert);if(Number.isInteger(next.settings.seconds))durationOverrides[mode]=next.settings.seconds;if(next.settings.exaoneApiKey)$('exaone-api-key').value=next.settings.exaoneApiKey;if(next.settings.exaoneTimeout!==undefined&&$('lyric-gen-timeout'))$('lyric-gen-timeout').value=String(next.settings.exaoneTimeout);$('policy').value=next.settings.policy;if(next.settings.policy==='auto')applyRecommendation();else for(const k of ['model','backend','seconds']){if(k==='seconds'){const m=next.models[$('model').value]||next.models['small-music'];$('seconds').min=m.minSeconds??10;$('seconds').max=m.maxSeconds;}if(next.settings[k]!==undefined)$(k).value=next.settings[k];}selectResultTab(mode,songInstrumental()?'instrumental':'vocal');}else if($('policy').value==='auto')applyRecommendation();const s=state.system;const accelSupport=s.appleSilicon?'Apple Silicon (MPS) 가속 지원':(s.gpu?.some(g=>g.vramGB>=5.5)?'NVIDIA CUDA 가속 지원':'CPU 기본 실행 (GPU 가속 미지원)');const rows=[['시스템',s.os==='Darwin'?'macOS':s.os],['프로세서',s.chip],['가속 지원',accelSupport],['전체 메모리',s.ramGB===null?'확인 불가':s.ramGB+' GB'],['현재 가용량 ≈',s.availableGB===null?'확인 불가':s.availableGB+' GB'],['그래픽',s.appleSilicon?'Apple 통합 그래픽':s.gpu.map(g=>g.name+' / '+g.vramGB+' GB').join(', ')||'NVIDIA 미감지 · 기타 GPU 미확인'],['여유 저장 공간',s.diskFreeGB+' GB']];$('system').innerHTML=rows.map(([k,v])=>`<div class="metric"><span>${escapeHTML(k)}</span><b>${escapeHTML(v).replace(/(\d+(?:\.\d+)?) GB/g,'$1&nbsp;GB')}</b></div>`).join('');render();if(!initial)$('message').textContent='진단을 갱신했습니다. 직접 설정과 고정값은 유지됩니다.';}catch(e){$('message').textContent=e.message;}finally{$('refresh').disabled=false;}}
 for(const id of ['bgm','song','sfx'])$(id).onclick=()=>{if(!state)return;switchComposerMode(id);dirty=true;sa3InstallError='';if($('policy').value!=='manual')applyRecommendation();selectResultTab(id,songInstrumental()?'instrumental':'vocal');render();jobs();};
 $('policy').onchange=()=>{if(!state)return;if($('policy').value!=='manual')applyRecommendation();dirty=true;render();};
@@ -134,11 +134,12 @@ const statusLabels={queued:'대기 중',running:'생성 중',completed:'완료',
 let jobsSignature='';
 const RESULT_MODES=['bgm','song','sfx'];
 let resultMode='bgm';
-function getPageSize(mode){if(document.documentElement.dataset.uiMode==='beginner')return 6;return mode==='song'?20:10;}
+function getPageSize(){return 12;}
 const resultPages={bgm:1,'song-vocal':1,'song-instrumental':1,sfx:1};
 let songResultType='vocal';
 function resultPageKey(){return resultMode==='song'?'song-'+songResultType:resultMode;}
-function matchesCurrentResults(job){return (job.settings.mode||'bgm')===resultMode&&(resultMode!=='song'||Boolean(job.settings.instrumental)===(songResultType==='instrumental'));}
+function isSongMode(m){return m==='song'||m==='song-flash';}
+function matchesCurrentResults(job){const m=job.settings.mode||'bgm';return (resultMode==='song'?isSongMode(m):m===resultMode)&&(resultMode!=='song'||Boolean(job.settings.instrumental)===(songResultType==='instrumental'));}
 function resultKind(){return resultMode==='song'?(songResultType==='instrumental'?'연주곡':'노래'):(resultMode==='sfx'?'효과음':'배경음악');}
 const selectedJobIds=new Set();
 let paginationSignature='';
@@ -294,7 +295,7 @@ function editRecordsForJob(job){
 function resultMarkup(job){
     const settings=job.settings;
     const pending=['queued','running'].includes(job.status);
-    const title=job.title?.trim()||(job.title===undefined?job.prompt:'')||(settings.mode==='song'?(settings.instrumental?'연주곡':'노래'):(settings.mode==='sfx'?'효과음':'배경음악'));
+    const title=job.title?.trim()||(job.title===undefined?job.prompt:'')||(isSongMode(settings.mode)?(settings.instrumental?'연주곡':'노래'):(settings.mode==='sfx'?'효과음':'배경음악'));
     const baseName=(job.title?.trim()||('music-'+job.id)).replace(/[\\/:*?"<>|\x00-\x1f]/g,'-').replace(/[. ]+$/,'').slice(0,80)||('music-'+job.id);
     const filename=baseName.startsWith('SoriSoop_')?baseName:('SoriSoop_'+baseName);
     const date=new Date(job.createdAt*1000).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
@@ -312,7 +313,8 @@ function resultMarkup(job){
     if(job.enginePeakGB)info.push(['엔진 최고 메모리',job.enginePeakGB+'GB']);
     if(job.editSpec?.summaryLabel)info.push(['다듬기 작업',job.editSpec.summaryLabel]);
     const canWorkshop=job.status==='completed'&&settings.mode==='song'&&Boolean(job.audioUrl);
-    const editBadge=job.editSpec?.summaryLabel?`<span class="result-edit-badge">${escapeHTML(job.editSpec.summaryLabel)}</span>`:'';
+    const flashBadge=settings.mode==='song-flash'?'<span class="result-edit-badge">Flash</span>':'';
+    const editBadge=flashBadge+(job.editSpec?.summaryLabel?`<span class="result-edit-badge">${escapeHTML(job.editSpec.summaryLabel)}</span>`:'');
     const displayLyrics=originalLyricsForJob(job);
     const editRecords=editRecordsForJob(job);
     const editRecordsListHTML=editRecords.map((rec,idx)=>{
@@ -328,23 +330,26 @@ function resultMarkup(job){
     let lyricsSectionMarkup='';
     if(editRecords.length){
         const hasOrig=Boolean(displayLyrics);
-        lyricsSectionMarkup=`<section class="saved-lyrics saved-lyrics-tabbed"><div class="saved-lyrics-header"><h3>가사${language?' · '+escapeHTML(language):''}</h3><div class="saved-lyrics-tabs" role="tablist" aria-label="가사 및 수정 내역 보기">${hasOrig?`<button type="button" class="saved-lyrics-tab is-active" role="tab" aria-selected="true" data-result-lyrics-tab="orig">원본 가사</button>`:''}<button type="button" class="saved-lyrics-tab ${hasOrig?'':'is-active'}" role="tab" aria-selected="${hasOrig?'false':'true'}" data-result-lyrics-tab="history">수정·보완 내역 (${editRecords.length})</button></div></div>${hasOrig?`<div class="saved-lyrics-panel" role="tabpanel" data-result-lyrics-panel="orig"><pre>${escapeHTML(displayLyrics)}</pre></div>`:''}<div class="saved-lyrics-panel" role="tabpanel" data-result-lyrics-panel="history" ${hasOrig?'hidden':''}><div class="edit-records-list">${editRecordsListHTML}</div></div></section>`;
+        lyricsSectionMarkup=`<section class="saved-lyrics saved-lyrics-tabbed"><div class="saved-lyrics-header"><h3>가사${language?' · '+escapeHTML(language):''}</h3><div class="saved-lyrics-header-actions"><div class="saved-lyrics-tabs" role="tablist" aria-label="가사 및 수정 내역 보기">${hasOrig?`<button type="button" class="saved-lyrics-tab is-active" role="tab" aria-selected="true" data-result-lyrics-tab="orig">원본 가사</button>`:''}<button type="button" class="saved-lyrics-tab ${hasOrig?'':'is-active'}" role="tab" aria-selected="${hasOrig?'false':'true'}" data-result-lyrics-tab="history">수정·보완 내역 (${editRecords.length})</button></div>${hasOrig?`<button type="button" class="secondary-button result-copy-btn" data-copy-lyrics="${escapeHTML(job.id)}" aria-label="가사 복사">${window.StudioIcons('copy')}<span>복사</span></button>`:''}</div></div>${hasOrig?`<div class="saved-lyrics-panel" role="tabpanel" data-result-lyrics-panel="orig"><pre>${escapeHTML(displayLyrics)}</pre></div>`:''}<div class="saved-lyrics-panel" role="tabpanel" data-result-lyrics-panel="history" ${hasOrig?'hidden':''}><div class="edit-records-list">${editRecordsListHTML}</div></div></section>`;
     }else if(displayLyrics){
-        lyricsSectionMarkup=`<section class="saved-lyrics"><h3>가사${language?' · '+escapeHTML(language):''}</h3><pre>${escapeHTML(displayLyrics)}</pre></section>`;
+        lyricsSectionMarkup=`<section class="saved-lyrics"><div class="result-section-head"><h3>가사${language?' · '+escapeHTML(language):''}</h3><button type="button" class="secondary-button result-copy-btn" data-copy-lyrics="${escapeHTML(job.id)}" aria-label="가사 복사">${window.StudioIcons('copy')}<span>복사</span></button></div><pre>${escapeHTML(displayLyrics)}</pre></section>`;
     }
+    const abcScore=(job.abcScore||job.settings?.songFlash?.abcScore||'').trim();
+    const abcSectionMarkup=abcScore?`<section class="saved-abc-score abc-sheet-box" data-abc-job="${escapeHTML(job.id)}"><div class="abc-sheet-head"><h3>악보 (ABC)</h3><div class="abc-sheet-actions"><button type="button" class="secondary-button abc-action-btn" data-abc-copy="${escapeHTML(job.id)}">ABC 복사</button><button type="button" class="secondary-button abc-action-btn" data-abc-svg="${escapeHTML(job.id)}" data-abc-filename="${escapeHTML(filename)}">악보(SVG) 저장</button>${job.abcUrl?`<a class="download-result download-abc" href="${escapeHTML(job.abcUrl)}" download="${escapeHTML(filename)}.abc">ABC 다운로드</a>`:`<button type="button" class="secondary-button abc-action-btn" data-abc-download="${escapeHTML(job.id)}" data-abc-filename="${escapeHTML(filename)}">ABC 저장</button>`}</div></div><div class="abc-sheet-canvas is-thumb" data-abc-canvas="${escapeHTML(job.id)}" role="button" tabindex="0" aria-expanded="false" aria-label="악보 펼쳐서 보기" title="클릭하여 악보 펼치기/접기"></div><details class="abc-raw-details"><summary>ABC 원문 보기</summary><pre class="abc-raw-pre">${escapeHTML(abcScore)}</pre></details></section>`:'';
     return `<details id="result-${escapeHTML(job.id)}" data-job-id="${escapeHTML(job.id)}" class="notice result-item result-disclosure ${escapeHTML(job.status)}">
       <summary class="result-summary"><label class="result-checkbox-label" onclick="event.stopPropagation()"><input type="checkbox" class="result-item-checkbox" data-select-id="${escapeHTML(job.id)}" aria-label="선택" ${pending?'disabled':''} ${selectedJobIds.has(job.id)?'checked':''}></label>${pending?`<span class="result-loading" role="status" aria-label="${job.status==='queued'?'생성 대기 중':'음악 생성 중'}">${window.StudioIcons('spinner')}</span>`:`<button type="button" class="result-play" data-play="${escapeHTML(job.id)}" aria-label="${job.audioUrl?'재생':'생성 완료 후 재생 가능'}" title="${job.audioUrl?'펼쳐서 재생':'생성 완료 후 재생 가능'}" aria-pressed="false" ${job.audioUrl?'':'disabled'}><span aria-hidden="true">${window.StudioIcons('play')}</span></button>`}<span class="result-summary-main"><span class="result-summary-title">${escapeHTML(title)}</span><span class="result-summary-meta"><span class="result-state ${escapeHTML(job.status)}">${escapeHTML(statusLabels[job.status]||job.status)}</span>${editBadge}<span>${escapeHTML(durationText(job))}</span><span>${escapeHTML(date)}</span></span></span>${canWorkshop?`<button type="button" class="result-workshop-chip" data-open-workshop="${escapeHTML(job.id)}" aria-label="${escapeHTML(title)} 노래 다듬기">${window.StudioIcons('wand')}<span>다듬기</span></button>`:''}${pending?`<label class="result-autoplay-label" onclick="event.stopPropagation()" title="생성 작업이 완료되면 자동으로 재생을 시작합니다"><input type="checkbox" class="result-autoplay-checkbox" ${autoPlayEnabled?'checked':''}> <span>생성 후 자동 재생</span></label>`:''}<span class="result-chevron" aria-hidden="true">${window.StudioIcons('chevron')}</span></summary>
       <div class="result-body"><p class="playback-message" role="status" aria-live="polite"></p>
         <form class="result-title-editor" hidden><label>제목<input class="track-title" name="title" type="text" maxlength="100" required autocomplete="off"></label><div class="title-editor-actions"><button type="submit">저장</button><button type="button" data-rename-cancel>취소</button></div></form><p class="rename-message" role="status" aria-live="polite"></p>
         ${job.audioUrl?window.AudioSpectrum.markup(escapeHTML(job.audioUrl)):''}
         ${job.phase?`<p class="job-phase">${escapeHTML(job.phase)}</p>`:''}
-        ${job.error?`<p class="warning">${escapeHTML(job.error)}</p>${job.errorDetails?`<details class="result-error"><summary>오류 상세</summary><p>${escapeHTML(job.errorDetails)}</p></details>`:''}`:''}
-        <h3>음악 설명</h3><p class="result-description">${escapeHTML(job.prompt||'')}</p>
+        ${job.error?`<p class="warning">${escapeHTML(job.error)}</p>${job.errorDetails?`<details class="result-error"><summary>오류 상세</summary><div class="result-error-toolbar"><button type="button" class="secondary-button result-error-copy" data-copy-error="${escapeHTML(job.id)}">오류 로그 복사</button></div><p class="result-error-text">${escapeHTML(job.errorDetails)}</p></details>`:''}`:''}
+        <div class="result-section-head"><h3>음악 설명</h3>${job.prompt?`<button type="button" class="secondary-button result-copy-btn" data-copy-prompt="${escapeHTML(job.id)}" aria-label="스타일 복사">${window.StudioIcons('copy')}<span>복사</span></button>`:''}</div><p class="result-description">${escapeHTML(job.prompt||'')}</p>
         ${job.generationPrompt?`<details class="result-translation"><summary>생성에 사용한 영어 설명</summary><p>${escapeHTML(job.generationPrompt)}</p></details>`:''}
         ${job.referenceAudioName?`<p class="result-reference-audio">참조 오디오: <strong>${escapeHTML(job.referenceAudioName)}</strong></p>`:''}
         ${lyricsSectionMarkup}
+        ${abcSectionMarkup}
         <details class="result-technical"><summary>생성 설정 및 처리 정보</summary><dl>${info.map(([key,value])=>`<div><dt>${escapeHTML(key)}</dt><dd>${escapeHTML(value)}</dd></div>`).join('')}</dl></details>
-        <div class="result-actions">${canWorkshop?`<button type="button" class="workshop-result-btn" data-open-workshop="${escapeHTML(job.id)}">${window.StudioIcons('wand')}<span>노래 다듬기</span></button>`:''}<button type="button" class="rename-result" data-rename ${['running','queued'].includes(job.status)?'disabled':''}>제목 수정</button>${job.audioUrl?`<a class="download-result" href="${escapeHTML(job.audioUrl)}" download="${escapeHTML(filename)}.wav">WAV 다운로드</a><a class="download-result download-mp3" href="/audio/${escapeHTML(job.id)}.mp3" download="${escapeHTML(filename)}.mp3" aria-label="MP3 다운로드 · 320kbps">MP3 다운로드</a><button type="button" class="open-folder-result" data-open-folder="${escapeHTML(job.id)}" title="저장 폴더 열기">폴더 열기</button>`:''}<button class="delete-result" data-delete="${escapeHTML(job.id)}" ${['running','queued'].includes(job.status)?'disabled':''}>삭제</button></div><p class="download-message" role="status" aria-live="polite"></p>
+        <div class="result-actions">${['failed','error','cancelled'].includes(job.status)?`<button type="button" class="retry-result" data-retry-job="${escapeHTML(job.id)}" ${activeJob?'disabled':''}>다시 만들기</button>`:''}${canWorkshop?`<button type="button" class="workshop-result-btn" data-open-workshop="${escapeHTML(job.id)}">${window.StudioIcons('wand')}<span>노래 다듬기</span></button>`:''}<button type="button" class="rename-result" data-rename ${['running','queued'].includes(job.status)?'disabled':''}>제목 수정</button>${job.audioUrl?`<a class="download-result" href="${escapeHTML(job.audioUrl)}" download="${escapeHTML(filename)}.wav">WAV 다운로드</a><a class="download-result download-mp3" href="/audio/${escapeHTML(job.id)}.mp3" download="${escapeHTML(filename)}.mp3" aria-label="MP3 다운로드 · 320kbps">MP3 다운로드</a><button type="button" class="open-folder-result" data-open-folder="${escapeHTML(job.id)}" title="저장 폴더 열기">폴더 열기</button>`:''}<button class="delete-result" data-delete="${escapeHTML(job.id)}" ${['running','queued'].includes(job.status)?'disabled':''}>삭제</button></div><p class="download-message" role="status" aria-live="polite"></p>
       </div>
     </details>`;
 }
@@ -368,8 +373,9 @@ function updateResultList(items){
             const template=document.createElement('template');template.innerHTML=resultMarkup(job).trim();
             node.querySelector('.result-summary-title').textContent=template.content.querySelector('.result-summary-title').textContent;
             for(const link of node.querySelectorAll('.download-result')){
-                const selector=link.classList.contains('download-mp3')?'.download-mp3':'.download-result';
-                link.download=template.content.querySelector(selector).download;
+                const selector=link.classList.contains('download-mp3')?'.download-mp3':(link.classList.contains('download-abc')?'.download-abc':'.download-result');
+                const matched=template.content.querySelector(selector);
+                if(matched)link.download=matched.download;
             }
             resultSignatures.set(id,signature);
         }
@@ -383,6 +389,14 @@ function updateResultList(items){
         }
         if(list.children[index]!==node)list.insertBefore(node,list.children[index]||null);
         window.AudioSpectrum?.attach(node);
+        const abcCanvas=node.querySelector('[data-abc-canvas]');
+        if(abcCanvas&&!abcCanvas.dataset.abcRendered){
+            const rawAbc=node.querySelector('.abc-raw-pre')?.textContent||'';
+            if(rawAbc.trim()){
+                window.StudioScore?.renderAbc(abcCanvas,rawAbc);
+                abcCanvas.dataset.abcRendered='1';
+            }
+        }
     });
 }
 function syncPlayButton(audio){
@@ -431,6 +445,126 @@ $('jobs').addEventListener('click',event=>{
     }
 });
 $('jobs').addEventListener('click',async event=>{
+    const abcCanvasEl=event.target.closest('[data-abc-canvas]');
+    if(abcCanvasEl){
+        const isThumb=abcCanvasEl.classList.toggle('is-thumb');
+        abcCanvasEl.setAttribute('aria-expanded',String(!isThumb));
+        abcCanvasEl.setAttribute('aria-label',isThumb?'악보 펼쳐서 보기':'악보 접기');
+        return;
+    }
+    const retryBtn=event.target.closest('[data-retry-job]');
+    if(retryBtn&&!retryBtn.disabled){
+        const job=jobHistory.find(j=>j.id===retryBtn.dataset.retryJob);
+        if(!job)return;
+        const card=retryBtn.closest('.result-disclosure'),message=card?.querySelector('.download-message');
+        retryBtn.disabled=true;
+        if(message)message.textContent='같은 설정으로 다시 생성을 시작하고 있습니다…';
+        try{
+            const payload={
+                title:job.title||'',
+                prompt:job.prompt||'',
+                lyrics:job.lyrics||'',
+                language:job.language||'ko',
+                negativePrompt:job.negativePrompt||'',
+                settings:JSON.parse(JSON.stringify(job.settings||{})),
+            };
+            if(job.referenceAudioId)payload.referenceAudioId=job.referenceAudioId;
+            if(Array.isArray(job.referenceAudioIds)&&job.referenceAudioIds.length)payload.referenceAudioIds=job.referenceAudioIds;
+            if(job.editSpec)payload.editSpec=job.editSpec;
+            const created=await api('/api/generate',payload);
+            autoPlayPendingId=created.id;
+            if(message)message.textContent='다시 생성을 시작했습니다.';
+            resultPages[resultPageKey()]=1;
+            await jobs();
+        }catch(error){
+            if(message)message.textContent=error.message||'다시 생성을 시작하지 못했습니다.';
+            retryBtn.disabled=false;
+        }
+        return;
+    }
+    const copyPromptBtn=event.target.closest('[data-copy-prompt]');
+    if(copyPromptBtn){
+        const card=copyPromptBtn.closest('.result-disclosure'),message=card?.querySelector('.download-message');
+        const job=jobHistory.find(j=>j.id===copyPromptBtn.dataset.copyPrompt);
+        const text=(job?.prompt??card?.querySelector('.result-description')?.textContent??'').trim();
+        if(!text)return;
+        try{
+            await navigator.clipboard.writeText(text);
+            const orig=copyPromptBtn.innerHTML;
+            copyPromptBtn.innerHTML=window.StudioIcons('check')+'<span>복사됨</span>';
+            if(message)message.textContent='스타일(음악 설명)을 클립보드에 복사했습니다.';
+            setTimeout(()=>{copyPromptBtn.innerHTML=orig;},1800);
+        }catch(error){
+            if(message)message.textContent='클립보드 복사에 실패했습니다.';
+        }
+        return;
+    }
+    const copyLyricsBtn=event.target.closest('[data-copy-lyrics]');
+    if(copyLyricsBtn){
+        const card=copyLyricsBtn.closest('.result-disclosure'),message=card?.querySelector('.download-message');
+        const job=jobHistory.find(j=>j.id===copyLyricsBtn.dataset.copyLyrics);
+        const text=(job?originalLyricsForJob(job):card?.querySelector('.saved-lyrics pre')?.textContent||'').trim();
+        if(!text)return;
+        try{
+            await navigator.clipboard.writeText(text);
+            const orig=copyLyricsBtn.innerHTML;
+            copyLyricsBtn.innerHTML=window.StudioIcons('check')+'<span>복사됨</span>';
+            if(message)message.textContent='가사를 클립보드에 복사했습니다.';
+            setTimeout(()=>{copyLyricsBtn.innerHTML=orig;},1800);
+        }catch(error){
+            if(message)message.textContent='클립보드 복사에 실패했습니다.';
+        }
+        return;
+    }
+    const copyErrBtn=event.target.closest('[data-copy-error]');
+    if(copyErrBtn){
+        const card=copyErrBtn.closest('.result-disclosure'),message=card?.querySelector('.download-message');
+        const errText=card?.querySelector('.result-error-text')?.textContent||'';
+        if(!errText)return;
+        try{
+            await navigator.clipboard.writeText(errText);
+            const orig=copyErrBtn.textContent;
+            copyErrBtn.textContent='복사됨!';
+            if(message)message.textContent='오류 상세 로그를 클립보드에 복사했습니다.';
+            setTimeout(()=>{copyErrBtn.textContent=orig;},1800);
+        }catch(error){
+            if(message)message.textContent='클립보드 복사에 실패했습니다.';
+        }
+        return;
+    }
+    const copyBtn=event.target.closest('[data-abc-copy]');
+    if(copyBtn){
+        const card=copyBtn.closest('.result-disclosure'),message=card?.querySelector('.download-message');
+        const raw=card?.querySelector('.abc-raw-pre')?.textContent?.trim()||'';
+        if(!raw)return;
+        try{
+            await navigator.clipboard.writeText(raw);
+            if(message)message.textContent='ABC 악보 원문을 클립보드에 복사했습니다.';
+        }catch(error){
+            if(message)message.textContent='클립보드 복사에 실패했습니다.';
+        }
+        return;
+    }
+    const svgBtn=event.target.closest('[data-abc-svg]');
+    if(svgBtn){
+        const card=svgBtn.closest('.result-disclosure'),message=card?.querySelector('.download-message');
+        const canvas=card?.querySelector('[data-abc-canvas]');
+        if(window.StudioScore?.downloadSvg(canvas,svgBtn.dataset.abcFilename||'SoriSoop_score')){
+            if(message)message.textContent='오선지 악보(SVG) 파일 저장을 시작했습니다.';
+        }else if(message){
+            message.textContent='저장할 악보 이미지를 찾지 못했습니다.';
+        }
+        return;
+    }
+    const dlBtn=event.target.closest('[data-abc-download]');
+    if(dlBtn){
+        const card=dlBtn.closest('.result-disclosure'),message=card?.querySelector('.download-message');
+        const raw=card?.querySelector('.abc-raw-pre')?.textContent?.trim()||'';
+        if(window.StudioScore?.downloadAbc(raw,dlBtn.dataset.abcFilename||'SoriSoop_score')){
+            if(message)message.textContent='ABC 악보 파일 저장을 시작했습니다.';
+        }
+        return;
+    }
     const button=event.target.closest('[data-open-folder]');
     if(!button||button.disabled)return;
     const card=button.closest('.result-disclosure'),message=card?.querySelector('.download-message');
@@ -438,6 +572,15 @@ $('jobs').addEventListener('click',async event=>{
         await api('/api/open-folder',{id:button.dataset.openFolder});
         if(message)message.textContent='저장 폴더를 열었습니다.';
     }catch(error){if(message)message.textContent=error.message;}
+});
+$('jobs').addEventListener('keydown',event=>{
+    if(event.key!=='Enter'&&event.key!==' ')return;
+    const abcCanvasEl=event.target.closest('[data-abc-canvas]');
+    if(!abcCanvasEl)return;
+    event.preventDefault();
+    const isThumb=abcCanvasEl.classList.toggle('is-thumb');
+    abcCanvasEl.setAttribute('aria-expanded',String(!isThumb));
+    abcCanvasEl.setAttribute('aria-label',isThumb?'악보 펼쳐서 보기':'악보 접기');
 });
 $('jobs').addEventListener('click',async event=>{
     const link=event.target.closest('.download-mp3');
@@ -524,7 +667,7 @@ function formatDotMatrixClock(sec){const total=Math.max(0,Math.floor(Number(sec)
 let activeRunStartedAt=0;
 setInterval(()=>{const clockEl=document.querySelector('#generation-status.is-generating .dot-matrix-clock');if(clockEl&&activeRunStartedAt)clockEl.textContent=formatDotMatrixClock(Date.now()/1000-activeRunStartedAt);},1000);
 function accelerationDeviceLabel(backend){if(backend==='apple')return '생성 가속 지원 장치: Apple Silicon';if(backend==='cuda')return '생성 가속 지원 장치: NVIDIA CUDA';if(backend==='cpu')return '생성 가속 지원 장치: CPU (느림)';return '';}
-async function jobs(){try{const data=await api('/api/jobs');jobHistory=data.jobs;activeJob=data.jobs.some(j=>['queued','running'].includes(j.status));const visibleJobs=data.jobs.filter(matchesCurrentResults);for(const key of RESULT_MODES)$('count-'+key).textContent=data.jobs.filter(j=>(j.settings.mode||'bgm')===key).length;const latest=visibleJobs[0];const running=data.jobs.find(j=>['queued','running'].includes(j.status));const kind=resultKind();for(const type of ['vocal','instrumental'])$('count-song-'+type).textContent=data.jobs.filter(job=>job.settings.mode==='song'&&Boolean(job.settings.instrumental)===(type==='instrumental')).length;const runningKind=running?.settings.mode==='song'?(running.settings.instrumental?'연주곡':'노래'):(running?.settings.mode==='sfx'?'효과음':'배경음악');const runningDevice=running?accelerationDeviceLabel(running.settings?.backend):'';const statusEl=$('generation-status');const subEl=$('generation-sub-status');if(running){activeRunStartedAt=running.createdAt||Date.now()/1000;const infoLine=(running.phase||(runningKind+' 생성 중')).trim();const isCpu=running.settings?.backend==='cpu';const existingLabel=statusEl.querySelector('.dot-matrix-label');const existingClock=statusEl.querySelector('.dot-matrix-clock');if(existingLabel&&existingClock&&statusEl.querySelector('.dot-matrix-scanner')){existingLabel.textContent=`${runningKind} 생성 중`;existingClock.textContent=formatDotMatrixClock(Date.now()/1000-activeRunStartedAt);}else{statusEl.innerHTML=`<div class="dot-matrix-main"><span class="dot-matrix-label">${escapeHTML(runningKind)} 생성 중</span><span class="dot-matrix-clock">${formatDotMatrixClock(Date.now()/1000-activeRunStartedAt)}</span></div><div class="dot-matrix-scanner" aria-hidden="true"><span></span></div>`;}if(subEl){let subHTML=infoLine?`<div>${escapeHTML(infoLine)}</div>`:'';if(runningDevice)subHTML+=`<div class="generation-accel-line"><strong>${escapeHTML(runningDevice)}</strong></div>`;if(isCpu)subHTML+=`<div class="generation-cpu-notice">CPU 가속 모드일 때 10분 이상, 설정에 따라 30분 이상이 소요될 수 있습니다.</div>`;subEl.innerHTML=subHTML;subEl.hidden=!subHTML;}}else{activeRunStartedAt=0;statusEl.textContent=latest?`${kind} 최근 작업: ${statusLabels[latest.status]||latest.status} · 총 ${visibleJobs.length}개`:`아직 생성한 ${kind} 결과가 없습니다.`;if(subEl){subEl.innerHTML='';subEl.hidden=true;}}render();renderResultPage(visibleJobs);window.SongWorkshop?.onJobsUpdated(data.jobs);if(autoPlayPendingId){const target=data.jobs.find(j=>j.id===autoPlayPendingId);if(target&&target.status==='completed'){const id=autoPlayPendingId;autoPlayPendingId=null;if(autoPlayEnabled){setTimeout(()=>{const card=$('result-'+id);if(card){card.open=true;const audio=card.querySelector('audio');if(audio)audio.play().catch(()=>{});}},60);}}else if(target&&['failed','error','cancelled'].includes(target.status)){autoPlayPendingId=null;}}}catch(e){$('message').textContent=e.message;}}
+async function jobs(){try{const data=await api('/api/jobs');jobHistory=data.jobs;activeJob=data.jobs.some(j=>['queued','running'].includes(j.status));const visibleJobs=data.jobs.filter(matchesCurrentResults);for(const key of RESULT_MODES)$('count-'+key).textContent=data.jobs.filter(j=>key==='song'?isSongMode(j.settings.mode||'bgm'):(j.settings.mode||'bgm')===key).length;const latest=visibleJobs[0];const running=data.jobs.find(j=>['queued','running'].includes(j.status));const kind=resultKind();for(const type of ['vocal','instrumental'])$('count-song-'+type).textContent=data.jobs.filter(job=>isSongMode(job.settings.mode)&&Boolean(job.settings.instrumental)===(type==='instrumental')).length;const runningKind=running?.settings.mode==='song-flash'?(running.settings.instrumental?'연주곡 (Flash)':'노래 (Flash)'):(running?.settings.mode==='song'?(running.settings.instrumental?'연주곡':'노래'):(running?.settings.mode==='sfx'?'효과음':'배경음악'));const runningDevice=running?accelerationDeviceLabel(running.settings?.backend):'';const statusEl=$('generation-status');const subEl=$('generation-sub-status');if(running){activeRunStartedAt=running.createdAt||Date.now()/1000;const infoLine=(running.phase||(runningKind+' 생성 중')).trim();const isCpu=running.settings?.backend==='cpu';const existingLabel=statusEl.querySelector('.dot-matrix-label');const existingClock=statusEl.querySelector('.dot-matrix-clock');if(existingLabel&&existingClock&&statusEl.querySelector('.dot-matrix-scanner')){existingLabel.textContent=`${runningKind} 생성 중`;existingClock.textContent=formatDotMatrixClock(Date.now()/1000-activeRunStartedAt);}else{statusEl.innerHTML=`<div class="dot-matrix-main"><span class="dot-matrix-label">${escapeHTML(runningKind)} 생성 중</span><span class="dot-matrix-clock">${formatDotMatrixClock(Date.now()/1000-activeRunStartedAt)}</span></div><div class="dot-matrix-scanner" aria-hidden="true"><span></span></div>`;}if(subEl){let subHTML=infoLine?`<div>${escapeHTML(infoLine)}</div>`:'';if(runningDevice)subHTML+=`<div class="generation-accel-line"><strong>${escapeHTML(runningDevice)}</strong></div>`;if(isCpu)subHTML+=`<div class="generation-cpu-notice">CPU 가속 모드일 때 10분 이상, 설정에 따라 30분 이상이 소요될 수 있습니다.</div>`;subEl.innerHTML=subHTML;subEl.hidden=!subHTML;}}else{activeRunStartedAt=0;statusEl.textContent=latest?`${kind} 최근 작업: ${statusLabels[latest.status]||latest.status} · 총 ${visibleJobs.length}개`:`아직 생성한 ${kind} 결과가 없습니다.`;if(subEl){subEl.innerHTML='';subEl.hidden=true;}}render();renderResultPage(visibleJobs);window.SongWorkshop?.onJobsUpdated(data.jobs);if(autoPlayPendingId){const target=data.jobs.find(j=>j.id===autoPlayPendingId);if(target&&target.status==='completed'){const id=autoPlayPendingId;autoPlayPendingId=null;if(autoPlayEnabled){setTimeout(()=>{const card=$('result-'+id);if(card){card.open=true;const audio=card.querySelector('audio');if(audio)audio.play().catch(()=>{});}},60);}}else if(target&&['failed','error','cancelled'].includes(target.status)){autoPlayPendingId=null;}}}catch(e){$('message').textContent=e.message;}}
 setInterval(jobs,2000);jobs();
 $('new-track').onclick=()=>{resetDraftInputs();$('lyric-tools-status').textContent='';$('lyric-request-fallback').value='';$('lyric-request-fallback').hidden=true;$('message').textContent='새 '+(mode==='song'?'노래':(mode==='sfx'?'효과음':'배경음악'))+'를 만들 준비가 되었습니다.';updatePromptCount();$('track-title').focus();};
 function resetDraftInputs(){
@@ -674,12 +817,35 @@ const LYRIC_REQUEST_PROMPT=[
     "- **보컬 스타일**: (예: 부드러운 여성 보컬, 공기 반 소리 반)",
     "- **희망 템포(BPM) 및 곡 길이**: (예: 105 BPM, 약 2분 30초 분량)"
 ].join('\n');
+const LYRIC_REQUEST_PROMPT_FLASH=[
+    "당신은 AI 음악 생성 모델 'ACE-Music V1 Flash' 전용 전문 작사가이자 프롬프트 엔지니어입니다.",
+    "아래 [필수 작성 규칙]과 제가 제공하는 [곡 기획 정보]를 바탕으로, ACE-Music V1 Flash에서 자연스러운 보컬과 풍부한 편곡으로 생성할 수 있는 '영문 스타일 프롬프트'와 '한국어 가사'를 작성해 주세요.",
+    "",
+    "# [필수 작성 규칙]",
+    "1. **섹션 및 편곡 태그 활용**",
+    "   - `[Intro - Soft Acoustic]`, `[Verse 1 - Warm Clear Vocal]`, `[Pre-Chorus - Building]`, `[Chorus - Full Band, Stacked Harmonies]`, `[Bridge - Emotional Swell]`, `[Outro - Gentle Fade Out]`, `[Instrumental]` 같은 영문 대괄호 편곡 태그를 단독 줄로 배치하고 파트 사이에 빈 줄을 한 줄씩 넣어주세요.",
+    "   - 가사 최상단에 `[ko]` 태그는 붙이지 마세요.",
+    "2. **자연스러운 한국어 가사**",
+    "   - ACE-Music V1 Flash는 표준 한국어 맞춤법을 자연스럽게 소화합니다. 억지 발음 표기 없이 리듬감과 호흡이 자연스러운 표준 맞춤법 가사로 작성하세요.",
+    "3. **ACE-Music V1 Flash 영문 스타일 프롬프트 세팅**",
+    "   - 가사 출력 전, 장르, 따뜻하고 자연스러운 보컬 음색(예: `warm natural female vocals, smooth studio mix`), 악기 편성, 분위기, 정확한 템포(예: `105 BPM`), 조성(Key)을 자연스러운 영문 문장/태그로 먼저 제시하세요.",
+    "",
+    "",
+    "# [곡 기획 정보]",
+    "- **주제 및 스토리**: (예: 퇴근길 밤거리를 걸으며 느끼는 위로와 여유)",
+    "- **장르 및 분위기**: (예: 시티팝, 어쿠스틱, 따뜻한, 편안한)",
+    "- **보컬 스타일**: (예: 따뜻하고 담백한 여성 보컬)",
+    "- **희망 템포(BPM) 및 곡 길이**: (예: 105 BPM, 약 2분 30초 분량)"
+].join('\n');
 $('copy-lyric-request').onclick=async()=>{
-    const request=LYRIC_REQUEST_PROMPT;
+    const isFlash=$('chatgpt-lyrics-dialog')?.dataset.targetEngine==='ace-music-flash';
+    const request=isFlash?LYRIC_REQUEST_PROMPT_FLASH:LYRIC_REQUEST_PROMPT;
     try{
         await navigator.clipboard.writeText(request);
         $('lyric-request-fallback').hidden=true;
-        $('lyric-tools-status').textContent='요청문을 복사했습니다. 위 AI 도구를 열어 붙여넣으세요.';
+        $('lyric-tools-status').textContent=isFlash
+            ?'ACE-Music V1 Flash용 요청문을 복사했습니다. 위 AI 도구를 열어 붙여넣으세요.'
+            :'ACE-Step용 요청문을 복사했습니다. 위 AI 도구를 열어 붙여넣으세요.';
     }catch{
         const field=$('lyric-request-fallback');field.value=request;field.hidden=false;field.focus();field.select();
         $('lyric-tools-status').textContent='아래 요청문을 선택해 복사한 뒤 AI 도구에 붙여넣으세요.';
@@ -691,9 +857,16 @@ function bindModal(dialogId,openerId,closeIds,onOpen=()=>{}){
     const dialog=$(dialogId),opener=$(openerId);
     opener.onclick=()=>{onOpen();dialog.showModal();};
     closeIds.forEach(id=>$(id).onclick=()=>dialog.close());
-    dialog.addEventListener('click',event=>{
+    const isOutside=e=>{
+        if(e.target!==dialog||(e.clientX===0&&e.clientY===0))return false;
         const box=dialog.getBoundingClientRect();
-        if(event.target===dialog&&(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom))dialog.close();
+        return e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom;
+    };
+    let downOnBackdrop=false;
+    dialog.addEventListener('mousedown',event=>{downOnBackdrop=isOutside(event);});
+    dialog.addEventListener('click',event=>{
+        if(downOnBackdrop&&isOutside(event))dialog.close();
+        downOnBackdrop=false;
     });
     dialog.addEventListener('close',()=>opener.focus({preventScroll:true}));
 }
@@ -806,10 +979,22 @@ const getLyricOptionValue=(selectId,inputId,fallback)=>{
     return sel.value;
 };
 
-bindModal('lyric-generator-dialog','open-lyric-generator',['close-lyric-gen','close-lyric-gen-after'],()=>{
+let lyricGenTarget='song';
+let lyricGenOpener=$('open-lyric-generator');
+
+function prepareLyricGeneratorDialog(target,opener){
+    lyricGenTarget=target||'song';
+    if(opener)lyricGenOpener=opener;
+    const descEl=$('lyric-gen-desc');
+    if(descEl){
+        descEl.textContent=lyricGenTarget==='song-flash'
+            ?'LG K-EXAONE 2.5가 ACE-Music V1 Flash 엔진에 맞춘 자연스러운 가사, 편곡 태그 및 스타일 프롬프트를 생성합니다. (API 서버가 혼잡할 경우 ChatGPT 등 외부 서비스의 활용을 권장합니다)'
+            :'LG K-EXAONE 2.5가 ACE-Step 노래 엔진에 맞춘 한 줄 6~10음절, 소리 나는 대로 적는 발음 가사(G2P) 또는 표준 정음 가사를 생성합니다. (API 서버가 혼잡할 경우 ChatGPT 등 외부 서비스의 활용을 권장합니다)';
+    }
     updateExaoneKeyUi(false);
-    if($('lyric-gen-lang')&&$('language')){
-        const currentMusicLang=$('language').value==='en'?'en':'ko';
+    const langSource=lyricGenTarget==='song-flash'?$('flash-language'):$('language');
+    if($('lyric-gen-lang')&&langSource){
+        const currentMusicLang=langSource.value==='en'?'en':'ko';
         let savedLang=null;
         try{savedLang=localStorage.getItem('lyric-gen-lang');}catch(e){}
         $('lyric-gen-lang').value=(savedLang||currentMusicLang)==='en'?'en':'ko';
@@ -827,7 +1012,56 @@ bindModal('lyric-generator-dialog','open-lyric-generator',['close-lyric-gen','cl
     $('submit-lyric-gen').innerHTML=window.StudioIcons('sparkles')+' <span>가사 및 스타일 생성하기</span>';
     $('lyric-gen-status').textContent='';
     $('lyric-gen-status').className='';
-});
+    if($('exaone-conn-status')){$('exaone-conn-status').textContent='';$('exaone-conn-status').className='api-key-status';}
+}
+
+async function runExaoneConnectionCheck(triggerBtn){
+    const statusEl=$('exaone-conn-status')||$('exaone-key-status');
+    const typedKey=($('exaone-api-key')?.value||'').trim();
+    const btns=[$('check-exaone-connection'),$('check-exaone-connection-edit')].filter(Boolean);
+    btns.forEach(b=>{b.disabled=true;});
+    if(statusEl){
+        statusEl.className='api-key-status';
+        statusEl.textContent='K-EXAONE API 서버 연결 상태를 확인하고 있습니다…';
+    }
+    try{
+        const res=await api('/api/exaone/check',{apiKey:typedKey});
+        if(statusEl){
+            statusEl.className=res.ok?'api-key-status success':'api-key-status error';
+            statusEl.textContent=res.message||(res.ok?'연결이 정상입니다.':'연결 확인에 실패했습니다.');
+        }
+    }catch(error){
+        if(statusEl){
+            statusEl.className='api-key-status error';
+            statusEl.textContent=error.message||'연결 확인 중 오류가 발생했습니다.';
+        }
+    }finally{
+        btns.forEach(b=>{b.disabled=false;});
+    }
+}
+$('check-exaone-connection')?.addEventListener('click',e=>runExaoneConnectionCheck(e.currentTarget));
+$('check-exaone-connection-edit')?.addEventListener('click',e=>runExaoneConnectionCheck(e.currentTarget));
+
+{
+    const dialog=$('lyric-generator-dialog');
+    const isOutside=e=>{
+        if(e.target!==dialog||(e.clientX===0&&e.clientY===0))return false;
+        const box=dialog.getBoundingClientRect();
+        return e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom;
+    };
+    let downOnBackdrop=false;
+    dialog.addEventListener('mousedown',event=>{downOnBackdrop=isOutside(event);});
+    dialog.addEventListener('click',event=>{
+        if(downOnBackdrop&&isOutside(event))dialog.close();
+        downOnBackdrop=false;
+    });
+    dialog.addEventListener('close',()=>lyricGenOpener?.focus({preventScroll:true}));
+    ['close-lyric-gen','close-lyric-gen-after'].forEach(id=>$(id).onclick=()=>dialog.close());
+    $('open-lyric-generator').onclick=()=>{prepareLyricGeneratorDialog('song',$('open-lyric-generator'));dialog.showModal();};
+    if($('open-flash-lyric-generator')){
+        $('open-flash-lyric-generator').onclick=()=>{prepareLyricGeneratorDialog('song-flash',$('open-flash-lyric-generator'));dialog.showModal();};
+    }
+}
 
 lyricCustomOptions.forEach(({selectId,inputId})=>{
     const sel=$(selectId);
@@ -925,16 +1159,18 @@ $('submit-lyric-gen').onclick=async()=>{
             voice:getLyricOptionValue('lyric-gen-voice','lyric-gen-voice-custom','청아한 여성'),
             tempo:getLyricOptionValue('lyric-gen-tempo','lyric-gen-tempo-custom','선택안함(AI추천)'),
             language:lang,
+            targetEngine:lyricGenTarget==='song-flash'?'ace-music-flash':'ace-step',
             apiKey:apiKey,
             timeout:timeoutVal
         });
         const data=resp.data;
+        const engineName=lyricGenTarget==='song-flash'?'ACE-Music V1 Flash':'ACE-Step';
         currentGeneratedLyrics={
             title:data.title||'',
             stylePrompt:data.stylePrompt||'',
             g2pLyrics:data.lyrics||'',
             standardLyrics:data.standardLyrics||data.displayLyrics||data.lyrics||'',
-            summary:data.summary||(isEn?'ACE-Step 맞춤 영문 가사 완성':'ACE-Step 맞춤 가사 완성'),
+            summary:data.summary||(isEn?`${engineName} 맞춤 영문 가사 완성`:`${engineName} 맞춤 가사 완성`),
             language:data.language||lang
         };
         $('lyric-gen-result').hidden=false;
@@ -965,13 +1201,37 @@ $('submit-lyric-gen').onclick=async()=>{
     }
 };
 $('apply-lyric-gen').onclick=()=>{
-    switchComposerMode('song',false);
     const title=$('lyric-gen-result-title').value.trim();
     const style=$('lyric-gen-result-style').value.trim();
     const isG2P=(activePreviewTab==='g2p');
     const chosenLyrics=isG2P?currentGeneratedLyrics.g2pLyrics:currentGeneratedLyrics.standardLyrics;
     const genLang=currentGeneratedLyrics.language||'ko';
 
+    if(lyricGenTarget==='song-flash'){
+        const instEl=$('flash-instrumental');
+        if(instEl&&instEl.checked){
+            instEl.checked=false;
+            instEl.dispatchEvent(new Event('change'));
+        }
+        if(title&&$('flash-title')&&!$('flash-title').value){$('flash-title').value=title;}
+        if(chosenLyrics&&$('flash-lyrics')){$('flash-lyrics').value=chosenLyrics;}
+        if(style&&$('flash-prompt')){
+            $('flash-prompt').value=style;
+            $('flash-prompt').dispatchEvent(new Event('input'));
+        }
+        if($('flash-language')){$('flash-language').value=genLang;}
+        $('lyric-generator-dialog').close();
+        if($('flash-message')){
+            $('flash-message').textContent=genLang==='en'
+                ?'영문 곡 제목/가사와 스타일 프롬프트가 Flash 작업창에 적용되었습니다.'
+                :(isG2P
+                    ?'G2P 발음 가사와 스타일 프롬프트가 Flash 작업창에 적용되었습니다.'
+                    :'정음(표준 맞춤법) 가사와 스타일 프롬프트가 Flash 작업창에 적용되었습니다.');
+        }
+        return;
+    }
+
+    switchComposerMode('song',false);
     if(title&&!$('track-title').value){$('track-title').value=title;}
     if(chosenLyrics){$('lyrics').value=chosenLyrics;}
     if(style){$('prompt').value=style;updatePromptCount();}

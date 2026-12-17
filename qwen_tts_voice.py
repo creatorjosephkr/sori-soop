@@ -15,6 +15,7 @@ from app_paths import ENGINE_ROOT, ROOT, background_options, create_venv, uv_pat
 from audio_export import write_mp3
 from audio_processing import apply_wav_metadata
 import engine
+import storage
 
 MODEL_REPO = 'Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice'
 VOICE_DESIGN_REPO = 'Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign'
@@ -126,7 +127,7 @@ def _set_setup(installing=None, message=None, error=None):
 
 
 def _run_logged(cmd):
-    env = dict(os.environ)
+    env = {**os.environ, **storage.cache_env()}
     env['PYTHONUNBUFFERED'] = '1'
     env['PYTHONUTF8'] = '1'
     proc = subprocess.Popen(
@@ -159,6 +160,7 @@ def _run_logged(cmd):
 
 def _run_setup_worker(voice_mode='custom'):
     try:
+        storage.prepare()
         root = tts_root()
         root.mkdir(parents=True, exist_ok=True)
         py = tts_python()

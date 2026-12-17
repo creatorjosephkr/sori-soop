@@ -16,8 +16,8 @@ STATE={'active':False,'component':None,'state':'idle','error':None}
 PROCESS=None
 SETUP_REVISION='windows-song-runtime-v4-cu128'
 BASE_COMPONENTS=('bgm','translation','song')
-OPTIONAL_COMPONENTS=('song-quality','bgm-medium','sfx')
-SCRIPTS={'bgm':'setup_engine.py','translation':'setup_translation.py','song':'setup_song.py','song-quality':'setup_song_quality.py','bgm-medium':'setup_engine.py','sfx':'setup_engine.py'}
+OPTIONAL_COMPONENTS=('song-quality','bgm-medium','sfx','song-flash')
+SCRIPTS={'bgm':'setup_engine.py','translation':'setup_translation.py','song':'setup_song.py','song-quality':'setup_song_quality.py','bgm-medium':'setup_engine.py','sfx':'setup_engine.py','song-flash':'setup_song_flash.py'}
 SA3_FILES={
     'apple':{
         'small-music':['models/mlx/t5gemma_f16.npz','models/mlx/dit_sm-music_f16.npz','models/mlx/same_s_decoder_f32.npz'],
@@ -77,12 +77,82 @@ def status():
     if state['state']=='idle' and saved_error():state.update(state='failed',error=saved_error())
     log=log_tail(state.get('component'))
     now=time.time()
-    return {**state,'log':log,'elapsedSeconds':max(0,int(now-state.get('startedAt',now))),'quietSeconds':max(0,int(now-(log['updatedAt'] or state.get('componentStartedAt',now)))),'storage':storage.describe(),'autoSetupEnabled':os.environ.get('LOCAL_MUSIC_AUTO_SETUP')!='0','optionalReady':{'song-quality':engine.planner_ready('quality'),'bgm-medium':bgm_weights_ready(backend,'medium'),'sfx':bgm_weights_ready(backend,'small-sfx')},'ready':{'bgm':engine.ready(backend) and bgm_weights_ready(backend),'translation':translation.ready(),'song':engine.ready(song_backend,'ace-step')}}
+    return {**state,'log':log,'elapsedSeconds':max(0,int(now-state.get('startedAt',now))),'quietSeconds':max(0,int(now-(log['updatedAt'] or state.get('componentStartedAt',now)))),'storage':storage.describe(),'autoSetupEnabled':os.environ.get('LOCAL_MUSIC_AUTO_SETUP')!='0','optionalReady':{'song-quality':engine.planner_ready('quality'),'bgm-medium':bgm_weights_ready(backend,'medium'),'sfx':bgm_weights_ready(backend,'small-sfx'),'song-flash':engine.ready(song_backend,'ace-music-flash')},'ready':{'bgm':engine.ready(backend) and bgm_weights_ready(backend),'translation':translation.ready(),'song':engine.ready(song_backend,'ace-step')}}
+
+def _in_progress_path():
+    return DATA / 'setup-in-progress.json'
+
+
+def _mark_in_progress(component):
+    try:
+        DATA.mkdir(parents=True, exist_ok=True)
+        path = _in_progress_path()
+        tmp = path.with_suffix('.tmp')
+        tmp.write_text(
+            json.dumps({'component': component, 'startedAt': time.time()}, ensure_ascii=False),
+            encoding='utf-8',
+        )
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
+def _read_in_progress():
+    try:
+        saved = json.loads(_in_progress_path().read_text(encoding='utf-8'))
+        comp = saved.get('component')
+        return comp if comp in SCRIPTS else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _clear_in_progress():
+    try:
+        _in_progress_path().unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _is_component_ready(component):
+    if component not in SCRIPTS:
+        return False
+    current = status()
+    if component in OPTIONAL_COMPONENTS:
+        return bool(current.get('optionalReady', {}).get(component))
+    return bool(current.get('ready', {}).get(component))
+
+
+def _cleanup_partial(component):
+    """Remove leftover partial files when a component installation was cancelled, failed, or interrupted."""
+    if not component or component not in SCRIPTS:
+        return False
+    if _is_component_ready(component):
+        return False
+    try:
+        import model_manager
+        model_manager.cleanup_component_files(component)
+        return True
+    except Exception:
+        return False
+
+
+def cleanup_interrupted():
+    """Detect and clean up any installation interrupted by an abrupt app exit or crash."""
+    if active():
+        return None
+    comp = _read_in_progress()
+    if not comp:
+        return None
+    cleaned = _cleanup_partial(comp)
+    _clear_in_progress()
+    return comp if cleaned else None
+
 
 def start(component):
     import engine
     if component not in (*SCRIPTS,'all','auto'):raise ValueError('준비할 모델을 선택하세요.')
     with engine.GUARD:
+        cleanup_interrupted()
         current=status()
         if component=='auto' and (current['active'] or current['state']=='failed' or engine.ACTIVE):return current
         if current['active'] or engine.ACTIVE:raise ValueError('현재 작업이 끝난 뒤 모델을 준비해 주세요.')
@@ -105,37 +175,53 @@ def start(component):
 
 def run_queue(components):
     global PROCESS
+    current_component=None
     try:
         for index,component in enumerate(components,1):
             with LOCK:
                 if STATE['state']=='cancelled':return
                 STATE.update(component=component,step=index,total=len(components),componentStartedAt=time.time())
+            current_component=component
             import song_runtime
             required=16 if component=='song' and not song_runtime.models_ready(ENGINE_ROOT/'ace-step') else 3
             if component=='song-quality':required=5
             elif component=='bgm-medium':required=7
+            elif component=='song-flash':required=14
             if shutil.disk_usage(ENGINE_ROOT).free<required*1024**3:
                 raise RuntimeError('저장 공간이 부족합니다. 노래는 16GB, 고품질 배경음악은 7GB, 품질 모델은 5GB, 나머지는 3GB 이상의 여유 공간을 확보한 뒤 다시 시도해 주세요.')
+            _mark_in_progress(component)
             run(component)
+            with LOCK:
+                if STATE['state']=='cancelled':return
             current=status()
             ready=current.get('optionalReady',{}).get(component) if component in OPTIONAL_COMPONENTS else current['ready'][component]
             if not ready:raise RuntimeError('설치 결과를 확인하지 못했습니다. 다시 준비해 주세요.')
+            _clear_in_progress()
+            current_component=None
         with LOCK:
             if STATE['state']!='cancelled':STATE.update(state='completed',error=None)
         remember()
     except Exception as error:
         shutdown_process()
+        if current_component:
+            _cleanup_partial(current_component)
+            _clear_in_progress()
         with LOCK:
             if STATE['state']!='cancelled':STATE.update(state='failed',error=str(error))
         if STATE['state']!='cancelled' and not any(c in OPTIONAL_COMPONENTS for c in components):remember(str(error))
     finally:
+        with LOCK:
+            cancelled = STATE['state'] == 'cancelled'
+        if cancelled and current_component:
+            _cleanup_partial(current_component)
+            _clear_in_progress()
         with LOCK:STATE['active']=False;PROCESS=None
 
 def run(component):
     global PROCESS
     log=DATA/('setup-'+component+'.log')
     bundle={'bgm':'sm-music','bgm-medium':'medium','sfx':'sm-sfx'}.get(component,'sm-music')
-    env={**os.environ,'LOCAL_MUSIC_RESOURCES':str(ROOT),'LOCAL_MUSIC_ENGINES':str(ENGINE_ROOT),'LOCAL_MUSIC_UV':uv_path(),'LOCAL_MUSIC_SA3_BUNDLE':bundle,'HF_HUB_DISABLE_TELEMETRY':'1','HF_HUB_DISABLE_XET':'1','HF_HUB_DOWNLOAD_TIMEOUT':'30','HF_HUB_ETAG_TIMEOUT':'15','DO_NOT_TRACK':'1','PYTHONUNBUFFERED':'1','HF_HUB_DISABLE_PROGRESS_BARS':'0','TQDM_MININTERVAL':'1'}
+    env={**os.environ,**storage.cache_env(),'LOCAL_MUSIC_RESOURCES':str(ROOT),'LOCAL_MUSIC_ENGINES':str(ENGINE_ROOT),'LOCAL_MUSIC_UV':uv_path(),'LOCAL_MUSIC_SA3_BUNDLE':bundle,'HF_HUB_DISABLE_TELEMETRY':'1','HF_HUB_DISABLE_XET':'1','HF_HUB_DOWNLOAD_TIMEOUT':'30','HF_HUB_ETAG_TIMEOUT':'15','DO_NOT_TRACK':'1','PYTHONUNBUFFERED':'1','HF_HUB_DISABLE_PROGRESS_BARS':'0','TQDM_MININTERVAL':'1'}
     python=bootstrap_python()
     command=[python,str(ROOT/SCRIPTS[component])] if python else [uv_path(),'run','--no-project','--python','3.11',str(ROOT/SCRIPTS[component])]
     if python:
@@ -162,6 +248,26 @@ def shutdown_process():
         except subprocess.TimeoutExpired:process.kill();process.wait()
 
 def shutdown():
+    component=None
     with LOCK:
-        if STATE['active']:STATE.update(state='cancelled')
+        if STATE['active']:
+            component=STATE.get('component')
+            STATE.update(state='cancelled')
     shutdown_process()
+    if component:
+        _cleanup_partial(component)
+        _clear_in_progress()
+
+
+def cancel():
+    component=None
+    with LOCK:
+        if not STATE['active']:
+            return status()
+        component=STATE.get('component')
+        STATE.update(state='cancelled', error='사용자가 모델 설치를 중단하여 설치 중이던 파일을 정리했습니다.')
+    shutdown_process()
+    if component:
+        _cleanup_partial(component)
+        _clear_in_progress()
+    return status()

@@ -72,18 +72,19 @@ def notify_error(message):
         subprocess.run(['osascript','-e','display alert "소리숲" message "'+escaped+'" as critical'],check=False)
 
 def window_geometry(screens):
-    width,height=1600,980
+    width,height=1720,980
     if screens:
         screen=screens[0];frame=screen.frame
         available_width=int(getattr(frame,'Width',screen.width))
         available_height=int(getattr(frame,'Height',screen.height))
-        width=min(width,max(640,available_width-40))
+        width=min(width,max(640,available_width-32))
         height=min(height,max(480,available_height-48))
-    return width,height,(min(1100,width),min(720,height))
+    return width,height,(min(1180,width),min(720,height))
 
 
 def apply_native_window_theme(theme):
-    theme = theme if theme in ('white', 'light-gray', 'dark-gray') else 'white'
+    is_dark_theme = theme in ('dark', 'dark-gray')
+    is_light_gray = theme == 'light-gray'
     if sys.platform == 'darwin':
         try:
             from webview.platforms import cocoa
@@ -91,11 +92,11 @@ def apply_native_window_theme(theme):
             from PyObjCTools import AppHelper
             def _update():
                 try:
-                    if theme == 'dark-gray':
-                        r, g, b = 0x21 / 255.0, 0x25 / 255.0, 0x28 / 255.0
+                    if is_dark_theme:
+                        r, g, b = 0x1F / 255.0, 0x21 / 255.0, 0x26 / 255.0
                         app_name = 'NSAppearanceNameDarkAqua'
-                    elif theme == 'light-gray':
-                        r, g, b = 0xF7 / 255.0, 0xF8 / 255.0, 0xF9 / 255.0
+                    elif is_light_gray:
+                        r, g, b = 0xF4 / 255.0, 0xF5 / 255.0, 0xF7 / 255.0
                         app_name = 'NSAppearanceNameAqua'
                     else:
                         r, g, b = 1.0, 1.0, 1.0
@@ -118,12 +119,48 @@ def apply_native_window_theme(theme):
         try:
             import ctypes
             from ctypes import byref, c_int, sizeof
-            is_dark = c_int(1 if theme == 'dark-gray' else 0)
-            colorref = c_int(0x00282521 if theme == 'dark-gray' else (0x00F9F8F7 if theme == 'light-gray' else 0x00FFFFFF))
+            is_dark = c_int(1 if is_dark_theme else 0)
+            colorref = c_int(0x0026211F if is_dark_theme else (0x00F7F5F4 if is_light_gray else 0x00FFFFFF))
             hwnd = ctypes.windll.user32.FindWindowW(None, '소리숲')
             if hwnd:
                 ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, byref(is_dark), sizeof(is_dark))
                 ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 35, byref(colorref), sizeof(colorref))
+        except Exception:
+            pass
+
+
+def toggle_native_window_maximize(window=None):
+    """Toggle native window maximize/zoom state when the user double-clicks the top header."""
+    if sys.platform == 'darwin':
+        try:
+            from webview.platforms import cocoa
+            from PyObjCTools import AppHelper
+            def _zoom():
+                try:
+                    for inst in list(cocoa.BrowserView.instances.values()):
+                        win = getattr(inst, 'window', None)
+                        if win is not None:
+                            win.zoom_(None)
+                            return
+                except Exception:
+                    pass
+            AppHelper.callAfter(_zoom)
+            return
+        except Exception:
+            pass
+    elif sys.platform == 'win32':
+        try:
+            import ctypes
+            hwnd = ctypes.windll.user32.FindWindowW(None, '소리숲')
+            if hwnd:
+                is_zoomed = bool(ctypes.windll.user32.IsZoomed(hwnd))
+                ctypes.windll.user32.ShowWindow(hwnd, 9 if is_zoomed else 3)
+                return
+        except Exception:
+            pass
+    if window is not None:
+        try:
+            window.maximize()
         except Exception:
             pass
 
@@ -176,6 +213,7 @@ def configure_webview_platform():
 
 def run(args,root,data):
     import app,engine,installer
+    installer.cleanup_interrupted()
     from local_server import backend_session
     preferred=int(os.environ.get('PORT','8765'))
     # Test the real collision path too, rather than always hiding it with port 0.
@@ -227,12 +265,13 @@ def run(args,root,data):
             webview.settings['ALLOW_DOWNLOADS']=True
             webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER']=True
             width,height,minimum=window_geometry(webview.screens)
-            window=webview.create_window('소리숲',url,width=width,height=height,min_size=minimum,hidden=args.smoke_ui,maximized=False,background_color='#f6f7f3',text_select=True)
+            window=webview.create_window('소리숲',url,width=width,height=height,min_size=minimum,hidden=args.smoke_ui,maximized=False,background_color='#f4f5f7',text_select=True)
             app.EXIT_HOOK=lambda:window.destroy()
             app.THEME_HOOK=apply_native_window_theme
+            app.MAXIMIZE_HOOK=lambda:toggle_native_window_maximize(window)
             def sync_initial_theme():
                 try:
-                    t = window.evaluate_js("document.documentElement.dataset.theme || 'white'")
+                    t = window.evaluate_js("document.documentElement.dataset.theme || 'light'")
                     apply_native_window_theme(t)
                 except Exception:
                     pass
@@ -264,6 +303,7 @@ def run(args,root,data):
     finally:
         app.EXIT_HOOK=None
         app.THEME_HOOK=None
+        app.MAXIMIZE_HOOK=None
         if session.owned:
             installer.shutdown();engine.cancel()
             deadline=time.monotonic()+5

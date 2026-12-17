@@ -14,18 +14,24 @@ from urllib.parse import quote, unquote
 import engine
 import exaone_lyrics
 import installer
+import model_manager
 import qwen_tts_voice
 import song_duration
 import song_expert
+import song_flash_runtime
+import storage
 import translation
 import updates
 from app_paths import background_options
 from audio_processing import validate_peak_db
 
+storage.configure_caches()
+
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('LOCAL_MUSIC_DATA', str(Path.home() / '.local-music-studio')))
 LOCK = threading.Lock()
 THEME_HOOK = None
+MAXIMIZE_HOOK = None
 PAYPAL_SPONSOR_URL = 'https://www.paypal.com/paypalme/tech1010?locale.x=ko_KR&country.x=KR'
 
 def open_paypal():
@@ -125,6 +131,7 @@ MODELS = {
     'medium': {'name': 'Stable Audio 3 Medium · 고품질', 'minSeconds': 10, 'maxSeconds': 380, 'vocals': False, 'mode': 'bgm'},
     'small-sfx': {'name': 'Stable Audio 3 Small-SFX · 효과음', 'minSeconds': 1, 'maxSeconds': 60, 'vocals': False, 'mode': 'sfx'},
     'ace-step': {'name': 'ACE-Step 1.5', 'minSeconds': 10, 'maxSeconds': 600, 'vocals': True, 'mode': 'song'},
+    'ace-music-flash': {'name': 'ACE-Music V1 Flash', 'minSeconds': 10, 'maxSeconds': 600, 'vocals': True, 'mode': 'song-flash'},
 }
 
 def command(args):
@@ -200,10 +207,11 @@ def recommend(info, mode='bgm'):
     vram = max((g['vramGB'] for g in info.get('gpu', [])), default=0)
     has_nvidia = any(g.get('vramGB', 0) >= 5.5 for g in info.get('gpu', []))
     song = mode == 'song'
+    flash = mode == 'song-flash'
     sfx = mode == 'sfx'
-    model = 'ace-step' if song else ('small-sfx' if sfx else 'small-music')
+    model = 'ace-music-flash' if flash else ('ace-step' if song else ('small-sfx' if sfx else 'small-music'))
     limited = ram < 12 or (free is not None and free < 4)
-    seconds = 3 if sfx else (30 if limited or song else 60)
+    seconds = 3 if sfx else (60 if flash else (30 if limited or song else 60))
     warnings = []
     if song:
         warnings.append('가사를 직접 입력하세요. 짧은 노래부터 시작하고, 발음과 가사 반영 여부를 들어보세요.')
@@ -211,10 +219,15 @@ def recommend(info, mode='bgm'):
             warnings.append('8GB급 환경에서는 노래 모델의 안정적인 실행을 보장할 수 없습니다.')
         if not info.get('appleSilicon') and not has_nvidia:
             warnings.append('외장 GPU가 없으면 CPU 모드로 실행되어 노래 생성에 수 분이 소요될 수 있습니다.')
+    if flash:
+        if vram and vram <= 8.5:
+            warnings.append('8GB VRAM 환경에서는 고급 옵션에서 저VRAM 모드를 켜는 것을 권장합니다.')
+        elif not info.get('appleSilicon') and not has_nvidia:
+            warnings.append('외장 GPU가 없으면 CPU 모드로 실행되어 생성 시간이 길어질 수 있습니다.')
     if free is not None and free < 3:
         warnings.append('현재 가용 메모리가 적습니다. 다른 앱을 종료한 뒤 다시 진단하세요.')
-    backend = 'apple' if info.get('appleSilicon') else ('cuda' if (has_nvidia and song) else 'cpu')
-    basis = '사양 기반 추천' + (' · NVIDIA GPU(CUDA) 가속' if (has_nvidia and song) else (' · Apple Silicon 가속' if info.get('appleSilicon') else ' · CPU 호환'))
+    backend = 'apple' if info.get('appleSilicon') else ('cuda' if (has_nvidia and (song or flash)) else 'cpu')
+    basis = '사양 기반 추천' + (' · NVIDIA GPU(CUDA) 가속' if (has_nvidia and (song or flash)) else (' · Apple Silicon 가속' if info.get('appleSilicon') else ' · CPU 호환'))
     return {'model': model, 'backend': backend,
             'seconds': seconds, 'recommendedSeconds': seconds, 'batchSize': 1,
             'basis': basis, 'warnings': warnings,
@@ -229,16 +242,25 @@ def read_settings():
 
 def validate(settings):
     settings=dict(settings)
-    if settings.get('policy') not in ('auto', 'fixed', 'manual') or settings.get('mode') not in ('bgm', 'song', 'sfx'):
+    if settings.get('policy') not in ('auto', 'fixed', 'manual') or settings.get('mode') not in ('bgm', 'song', 'sfx', 'song-flash'):
         raise ValueError('설정 방식 또는 제작 모드를 확인하세요.')
     if type(settings.get('instrumental', False)) is not bool:
         raise ValueError('Instrumental 옵션을 확인하세요.')
     if settings.get('instrumental') and settings.get('mode') == 'song' and settings.get('durationMode') == 'auto':
         raise ValueError('연주곡은 길이를 직접 지정해 주세요.')
     duration_mode=settings.get('durationMode','manual')
-    if duration_mode not in ('manual','auto') or (duration_mode=='auto' and settings['mode']!='song'):
+    if duration_mode not in ('manual','auto') or (duration_mode=='auto' and settings['mode'] not in ('song', 'song-flash')):
         raise ValueError('자동 길이는 노래 만들기에서만 사용할 수 있습니다.')
-    auto_length=song_duration.automatic(settings)
+    if settings['mode'] == 'song-flash':
+        settings['songFlash'] = song_flash_runtime.normalize_options(settings.get('songFlash'))
+        if settings['songFlash']['durationMode'] == 'auto':
+            settings['durationMode'] = 'auto'
+            settings['seconds'] = None
+        else:
+            settings['durationMode'] = 'manual'
+            settings['seconds'] = settings['songFlash']['seconds']
+        settings['instrumental'] = bool(settings['songFlash']['instrumental'])
+    auto_length=song_duration.automatic(settings) or (settings['mode'] == 'song-flash' and settings.get('durationMode') == 'auto')
     if auto_length:settings['seconds']=None
     if settings['policy'] != 'auto':
         model = settings.get('model')
@@ -259,7 +281,7 @@ def validate(settings):
             if settings['model'] not in MODELS or MODELS[settings['model']].get('mode') != settings['mode']:
                 raise ValueError('제작 모드에 맞는 모델을 선택하세요.')
         if 'seconds' in settings:
-            default_model = 'ace-step' if settings['mode'] == 'song' else ('small-sfx' if settings['mode'] == 'sfx' else 'small-music')
+            default_model = 'ace-music-flash' if settings['mode'] == 'song-flash' else ('ace-step' if settings['mode'] == 'song' else ('small-sfx' if settings['mode'] == 'sfx' else 'small-music'))
             model = settings.get('model', default_model)
             seconds = settings['seconds']
             min_sec = MODELS[model].get('minSeconds', 10)
@@ -282,7 +304,7 @@ def validate(settings):
                 raise ValueError('대기 시간 형식이 올바르지 않습니다.')
     validate_peak_db(settings.get('peakDb', -8))
     if 'songExpert' in settings:settings['songExpert']=song_expert.normalize(settings['songExpert'])
-    return {k: settings[k] for k in ('policy', 'mode', 'model', 'seconds', 'backend', 'peakDb', 'durationMode', 'songQuality', 'songExpert', 'instrumental', 'exaoneApiKey', 'exaoneTimeout') if k in settings}
+    return {k: settings[k] for k in ('policy', 'mode', 'model', 'seconds', 'backend', 'peakDb', 'durationMode', 'songQuality', 'songExpert', 'songFlash', 'instrumental', 'exaoneApiKey', 'exaoneTimeout') if k in settings}
 
 def resolve_generation_settings(settings, info):
     resolved = dict(settings)
@@ -313,6 +335,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(self.server.studio_session)
         if self.path == '/api/setup':
             return self.reply(installer.status())
+        if self.path == '/api/models/manage':
+            try:
+                return self.reply(model_manager.list_models())
+            except Exception as error:
+                return self.reply({'error': f'모델 목록을 확인하지 못했습니다: {error}'}, 500)
         if self.path == '/api/trash':
             try:return self.reply({'items': engine.trash_history()})
             except OSError:return self.reply({'error': '휴지통 목록을 읽을 수 없습니다.'}, 500)
@@ -363,9 +390,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({'error': '파일을 찾을 수 없습니다.'}, 404)
             return self.serve_audio(path)
         if self.path.startswith('/audio/'):
-            if not re.fullmatch(r'/audio/[a-f0-9]{32}\.(?:wav|mp3)', self.path):
+            if not re.fullmatch(r'/audio/[a-f0-9]{32}\.(?:wav|mp3|abc)', self.path):
                 return self.reply({'error': '잘못된 파일 경로'}, 404)
             ident = self.path[7:39]
+            if self.path.endswith('.abc'):
+                path = engine.DATA / 'audio' / f'{ident}.abc'
+                if not path.exists():
+                    return self.reply({'error': '악보 파일을 찾을 수 없습니다.'}, 404)
+                body = path.read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/plain; charset=utf-8')
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if self.path.endswith('.mp3'):
                 try:
                     path = engine.export_mp3(ident)
@@ -388,8 +427,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/status':
             info = diagnose()
             settings = read_settings()
-            return self.reply({'system': info, 'settings': settings, 'translationReady': translation.ready(), 'recommendation': recommend(info, settings.get('mode', 'bgm')), 'models': MODELS, 'engineReady': engine.ready('apple' if info['appleSilicon'] else ('cuda' if info.get('cudaEligible') else 'cpu')), 'engines': {b: engine.ready(b) for b in ('apple', 'cpu', 'cuda')}, 'sa3Models': {b: {m: engine.sa3_model_ready(b, m) for m in ('small-music', 'medium', 'small-sfx')} for b in ('apple', 'cpu', 'cuda')}, 'songEngines': {b: engine.ready(b, 'ace-step') for b in ('apple', 'cpu', 'cuda')}, 'songPlanners':{q:engine.planner_ready(q) for q in ('light','quality')}, 'hasExaoneApiKey': bool(settings.get('exaoneApiKey')), 'exaoneTimeout': settings.get('exaoneTimeout', exaone_lyrics.DEFAULT_REQUEST_TIMEOUT)})
-        paths = {'/': 'index.html', '/style.css': 'style.css', '/app.js': 'app.js', '/generation-options.js': 'generation-options.js', '/expert-settings.js': 'expert-settings.js', '/studio-modes.js': 'studio-modes.js', '/song-workshop.js': 'song-workshop.js', '/tts-voice.js': 'tts-voice.js', '/presets.js': 'presets.js', '/player.js': 'player.js', '/icons.js': 'icons.js', '/setup.js': 'setup.js', '/updates.js': 'updates.js', '/fonts/NotoSansKR-Variable.ttf': 'fonts/NotoSansKR-Variable.ttf', '/fonts/Mulmaru.ttf': 'fonts/Mulmaru.ttf', '/fonts/PIDvl.ttf': 'fonts/PIDvl.ttf', '/fonts/x12y12pxMaruMinyaHangul.ttf': 'fonts/x12y12pxMaruMinyaHangul.ttf', '/icons/sorisup.svg': 'icons/sorisup.svg', '/icons/chatgpt.svg': 'icons/chatgpt.svg', '/icons/claude.ico': 'icons/claude.ico', '/icons/gemini.png': 'icons/gemini.png'}
+            return self.reply({'system': info, 'settings': settings, 'translationReady': translation.ready(), 'recommendation': recommend(info, settings.get('mode', 'bgm')), 'models': MODELS, 'engineReady': engine.ready('apple' if info['appleSilicon'] else ('cuda' if info.get('cudaEligible') else 'cpu')), 'engines': {b: engine.ready(b) for b in ('apple', 'cpu', 'cuda')}, 'sa3Models': {b: {m: engine.sa3_model_ready(b, m) for m in ('small-music', 'medium', 'small-sfx')} for b in ('apple', 'cpu', 'cuda')}, 'songEngines': {b: engine.ready(b, 'ace-step') for b in ('apple', 'cpu', 'cuda')}, 'flashEngineReady': engine.ready('apple' if info['appleSilicon'] else ('cuda' if info.get('cudaEligible') else 'cpu'), 'ace-music-flash'), 'flashRuntime': song_flash_runtime.describe(), 'songPlanners':{q:engine.planner_ready(q) for q in ('light','quality')}, 'hasExaoneApiKey': bool(settings.get('exaoneApiKey')), 'exaoneTimeout': settings.get('exaoneTimeout', exaone_lyrics.DEFAULT_REQUEST_TIMEOUT)})
+        paths = {'/': 'index.html', '/style.css': 'style.css', '/abcjs-basic-min.js': 'abcjs-basic-min.js', '/app.js': 'app.js', '/generation-options.js': 'generation-options.js', '/expert-settings.js': 'expert-settings.js', '/studio-modes.js': 'studio-modes.js', '/studio-settings.js': 'studio-settings.js', '/song-workshop.js': 'song-workshop.js', '/song-flash.js': 'song-flash.js', '/tts-voice.js': 'tts-voice.js', '/presets.js': 'presets.js', '/player.js': 'player.js', '/icons.js': 'icons.js', '/setup.js': 'setup.js', '/updates.js': 'updates.js', '/fonts/NotoSansKR-Variable.ttf': 'fonts/NotoSansKR-Variable.ttf', '/fonts/Mulmaru.ttf': 'fonts/Mulmaru.ttf', '/fonts/PIDvl.ttf': 'fonts/PIDvl.ttf', '/fonts/x12y12pxMaruMinyaHangul.ttf': 'fonts/x12y12pxMaruMinyaHangul.ttf', '/icons/sorisup.svg': 'icons/sorisup.svg', '/icons/chatgpt.svg': 'icons/chatgpt.svg', '/icons/claude.ico': 'icons/claude.ico', '/icons/gemini.png': 'icons/gemini.png'}
         paths.update({'/spon/'+name: '../spon/'+name for name in ('spon.svg', 'kakaobank.png', 'paypal.png')})
         if self.path not in paths:
             return self.reply({'error': '찾을 수 없습니다.'}, 404)
@@ -471,13 +510,72 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(installer.start(body.get('component')),202)
             except (ValueError,RuntimeError) as error:
                 return self.reply({'error':str(error)},400)
+        if self.path == '/api/setup/cancel':
+            try:
+                return self.reply(installer.cancel())
+            except Exception as error:
+                return self.reply({'error': f'설치 중단에 실패했습니다: {error}'}, 500)
+        if self.path == '/api/models/delete':
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 1024:
+                    raise ValueError('잘못된 요청 크기입니다.')
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise ValueError('잘못된 삭제 요청입니다.')
+                return self.reply(model_manager.delete_model(body.get('id')))
+            except (ValueError, RuntimeError) as error:
+                return self.reply({'error': str(error)}, 400)
+            except OSError as error:
+                return self.reply({'error': f'모델 파일을 삭제하지 못했습니다: {error}'}, 500)
+        if self.path == '/api/settings/model-folder':
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 4096:
+                    raise ValueError('잘못된 요청 크기입니다.')
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise ValueError('잘못된 폴더 설정 요청입니다.')
+                return self.reply(model_manager.set_model_folder(body.get('path'), reset=bool(body.get('reset'))))
+            except (ValueError, RuntimeError) as error:
+                return self.reply({'error': str(error)}, 400)
+            except OSError as error:
+                return self.reply({'error': f'모델 설치 폴더를 변경하지 못했습니다: {error}'}, 500)
+        if self.path == '/api/settings/model-folder/delete':
+            try:
+                return self.reply(model_manager.delete_model_folder())
+            except (ValueError, RuntimeError) as error:
+                return self.reply({'error': str(error)}, 400)
+            except OSError as error:
+                return self.reply({'error': f'설치 폴더를 삭제하지 못했습니다: {error}'}, 500)
+        if self.path == '/api/settings/browse-folder':
+            try:
+                chosen = model_manager.browse_folder()
+                return self.reply({'path': chosen, 'cancelled': chosen is None})
+            except RuntimeError as error:
+                return self.reply({'error': str(error)}, 400)
+            except Exception as error:
+                return self.reply({'error': f'폴더 선택 창을 열지 못했습니다: {error}'}, 500)
         if self.path == '/api/window-theme':
             try:
                 length = int(self.headers.get('Content-Length', '0'))
                 body = json.loads(self.rfile.read(length)) if 0 < length <= 256 else {}
-                theme = body.get('theme', 'white') if isinstance(body, dict) else 'white'
+                theme = body.get('theme', 'light') if isinstance(body, dict) else 'light'
                 if THEME_HOOK:
                     THEME_HOOK(theme)
+                return self.reply({'ok': True})
+            except Exception:
+                return self.reply({'ok': False})
+        if self.path == '/api/window-maximize':
+            try:
+                if MAXIMIZE_HOOK:
+                    MAXIMIZE_HOOK()
+                return self.reply({'ok': True})
+            except Exception:
+                return self.reply({'ok': False})
+        if self.path == '/api/app-exit':
+            try:
+                schedule_exit()
                 return self.reply({'ok': True})
             except Exception:
                 return self.reply({'ok': False})
@@ -557,6 +655,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({'error': str(e)}, 400)
             except OSError:
                 return self.reply({'error': '삭제할 수 없습니다. 파일 접근 권한을 확인하세요.'}, 500)
+        if self.path == '/api/exaone/check':
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                body = json.loads(self.rfile.read(length)) if 0 < length <= 4096 else {}
+                saved_key = read_settings().get('exaoneApiKey', '')
+                api_key = ((body.get('apiKey') if isinstance(body, dict) else '') or saved_key or '').strip()
+                return self.reply(exaone_lyrics.check_connection(api_key))
+            except Exception as error:
+                return self.reply({'ok': False, 'status': 'error', 'message': f'연결 확인에 실패했습니다: {error}'}, 500)
         if self.path == '/api/lyrics/generate':
             try:
                 length = int(self.headers.get('Content-Length', '0'))
@@ -572,6 +679,8 @@ class Handler(BaseHTTPRequestHandler):
                 language = body.get('language', 'ko')
                 if language not in ('ko', 'en'):
                     language = 'ko'
+                target_engine = body.get('targetEngine', 'ace-step')
+                extra_kwargs = {'target_engine': 'ace-music-flash'} if target_engine == 'ace-music-flash' else {}
                 result = exaone_lyrics.generate_lyrics(
                     api_key=api_key,
                     prompt=body.get('prompt', ''),
@@ -581,6 +690,7 @@ class Handler(BaseHTTPRequestHandler):
                     tempo=body.get('tempo', ''),
                     timeout=timeout_val,
                     language=language,
+                    **extra_kwargs,
                 )
                 return self.reply({'ok': True, 'data': result})
             except (ValueError, TypeError, KeyError) as e:
@@ -743,6 +853,26 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/cancel':
             engine.cancel()
             return self.reply({'ok': True})
+        if self.path == '/api/flash/abc':
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 32768:
+                    raise ValueError('잘못된 요청 크기입니다.')
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise ValueError('잘못된 요청 형식입니다.')
+                result = engine.generate_flash_abc(
+                    body.get('prompt', ''),
+                    lyrics=body.get('lyrics', ''),
+                    options=body.get('options'),
+                )
+                return self.reply({'ok': True, **result})
+            except ValueError as e:
+                return self.reply({'error': str(e)}, 400)
+            except RuntimeError as e:
+                return self.reply({'error': str(e)}, 503)
+            except Exception as e:
+                return self.reply({'error': f'ABC 악보 생성 실패: {e}'}, 500)
         if self.path == '/api/generate':
             try:
                 length = int(self.headers.get('Content-Length', '0'))
@@ -781,6 +911,7 @@ if __name__ == '__main__':
     def stop(signum,frame):raise KeyboardInterrupt
     signal.signal(signal.SIGTERM,stop)
     try:
+        installer.cleanup_interrupted()
         with backend_session(Handler,DATA,int(os.environ.get('PORT','8765'))) as session:
             print('소리숲: '+session.url,flush=True)
             try:

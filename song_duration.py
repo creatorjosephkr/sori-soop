@@ -6,7 +6,7 @@ MIN_SECONDS=10
 MAX_SECONDS=600
 
 
-def automatic(settings):return settings.get('mode')=='song' and settings.get('durationMode','manual')=='auto'
+def automatic(settings):return settings.get('mode') in ('song','song-flash') and settings.get('durationMode','manual')=='auto'
 
 
 def explicit_bpm(caption):

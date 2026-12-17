@@ -14,7 +14,88 @@ def installed_storage(executable=None, system=None):
     return executable.parent/'SoriSoop Data'
 
 STORAGE=Path(os.environ.get('LOCAL_MUSIC_STORAGE',installed_storage() if getattr(sys,'frozen',False) else DATA))
-ENGINE_ROOT=Path(os.environ.get('LOCAL_MUSIC_ENGINES',STORAGE/'engines' if getattr(sys,'frozen',False) else ROOT/'engines'))
+DEFAULT_ENGINE_ROOT=STORAGE/'engines' if getattr(sys,'frozen',False) else ROOT/'engines'
+
+def _saved_engine_root():
+    if os.environ.get('LOCAL_MUSIC_ENGINES'):
+        return Path(os.environ['LOCAL_MUSIC_ENGINES'])
+    try:
+        import json
+        cfg=json.loads((DATA/'storage-config.json').read_text(encoding='utf-8'))
+        custom=cfg.get('engineRoot')
+        if isinstance(custom,str) and custom.strip():
+            return Path(custom.strip())
+    except (OSError,ValueError,AttributeError):
+        pass
+    return DEFAULT_ENGINE_ROOT
+
+ENGINE_ROOT=_saved_engine_root()
+
+def is_drive_unavailable(path):
+    """Return True when path targets an unmounted external volume (macOS) or missing drive (Windows)."""
+    if path is None:
+        return False
+    p = Path(path).expanduser()
+    if sys.platform == 'darwin':
+        parts = p.parts
+        if len(parts) >= 3 and parts[0] == '/' and parts[1] == 'Volumes':
+            return not (Path('/Volumes') / parts[2]).exists()
+    elif sys.platform == 'win32':
+        if p.drive:
+            return not Path(p.drive + '\\').exists()
+    return False
+
+
+def set_engine_root(new_path=None):
+    """Persist and hot-reload the model installation folder (None resets to default)."""
+    import json, tempfile
+    global ENGINE_ROOT
+    cfg_path=DATA/'storage-config.json'
+    if new_path is None or str(new_path).strip()=='':
+        target=DEFAULT_ENGINE_ROOT
+        try:
+            cfg_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    else:
+        raw=str(new_path).strip()
+        target=Path(raw).expanduser()
+        if not target.is_absolute():
+            raise ValueError('모델 설치 폴더는 전체 경로(절대 경로)로 입력해 주세요.')
+        if is_drive_unavailable(target):
+            raise ValueError(f'외장 저장장치 또는 드라이브가 연결되어 있지 않습니다: {target}')
+        if target.exists() and not target.is_dir():
+            raise ValueError('선택한 경로가 폴더가 아닙니다. 다른 경로를 지정해 주세요.')
+        try:
+            target.mkdir(parents=True,exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix='.sorisoop-write-',dir=target) as probe:
+                (Path(probe)/'ok').write_text('ok',encoding='utf-8')
+        except OSError as error:
+            raise ValueError(f'선택한 폴더에 쓰기 권한이 없습니다: {target}') from error
+        DATA.mkdir(parents=True,exist_ok=True)
+        tmp=cfg_path.with_suffix('.tmp')
+        tmp.write_text(json.dumps({'engineRoot':str(target)},ensure_ascii=False,indent=2),encoding='utf-8')
+        tmp.replace(cfg_path)
+    ENGINE_ROOT=target
+    os.environ['LOCAL_MUSIC_ENGINES']=str(target)
+    _sync_engine_root_modules(target)
+    import storage
+    storage.ENGINE_ROOT=target
+    storage.configure_caches(force=True)
+    return target
+
+def _sync_engine_root_modules(target):
+    import sys as _sys
+    for mod_name in ('storage','engine','installer','translation','qwen_tts_voice','song_flash_runtime'):
+        mod=_sys.modules.get(mod_name)
+        if mod is None:
+            continue
+        if hasattr(mod,'ENGINE_ROOT'):
+            mod.ENGINE_ROOT=target
+        if mod_name=='engine':
+            mod.BASE=target/'stable-audio-3'/'optimized'
+        elif mod_name=='translation':
+            mod.FOLDER=target/'translation'
 
 def uv_path():
     bundled=ROOT/'tools'/('uv.exe' if sys.platform=='win32' else 'uv')
