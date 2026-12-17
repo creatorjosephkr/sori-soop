@@ -1,5 +1,6 @@
 import os
 import stat
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -168,16 +169,26 @@ class ModelManagerTests(unittest.TestCase):
             self.assertEqual(Path(os.environ['HF_HOME']).resolve(), (eng_dir / '.cache' / 'huggingface').resolve())
             self.assertEqual(Path(os.environ['UV_CACHE_DIR']).resolve(), (eng_dir / '.cache' / 'uv').resolve())
 
-            with mock.patch('app_paths.sys.platform', 'darwin'):
-                missing_vol = '/Volumes/MissingExternalSSD-99999/SoriSoopModels'
+            if sys.platform == 'win32':
+                missing_vol = 'Q:\\MissingExternalSSD-99999\\SoriSoopModels'
                 self.assertTrue(app_paths.is_drive_unavailable(missing_vol))
                 with self.assertRaises(ValueError):
                     model_manager.set_model_folder(missing_vol)
-
                 app_paths.ENGINE_ROOT = Path(missing_vol)
                 listed = model_manager.list_models()
                 self.assertTrue(listed['driveUnavailable'])
                 self.assertIsNone(listed['freeBytes'])
+            else:
+                with mock.patch('app_paths.sys.platform', 'darwin'):
+                    missing_vol = '/Volumes/MissingExternalSSD-99999/SoriSoopModels'
+                    self.assertTrue(app_paths.is_drive_unavailable(missing_vol))
+                    with self.assertRaises(ValueError):
+                        model_manager.set_model_folder(missing_vol)
+
+                    app_paths.ENGINE_ROOT = Path(missing_vol)
+                    listed = model_manager.list_models()
+                    self.assertTrue(listed['driveUnavailable'])
+                    self.assertIsNone(listed['freeBytes'])
 
     def test_delete_tts_cleans_venv_only_when_both_models_removed(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -38,7 +38,7 @@ def is_drive_unavailable(path):
     p = Path(path).expanduser()
     if sys.platform == 'darwin':
         parts = p.parts
-        if len(parts) >= 3 and parts[0] == '/' and parts[1] == 'Volumes':
+        if len(parts) >= 3 and parts[0] in ('/', '\\') and parts[1] == 'Volumes':
             return not (Path('/Volumes') / parts[2]).exists()
     elif sys.platform == 'win32':
         if p.drive:
