@@ -13,9 +13,65 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 VERSION=(ROOT/'VERSION').read_text(encoding='utf-8').strip()
+MACOS_ENTITLEMENTS=ROOT/'installer/macos/entitlements.plist'
+MACHO_MAGICS=(
+    b'\xcf\xfa\xed\xfe',
+    b'\xfe\xed\xfa\xcf',
+    b'\xce\xfa\xed\xfe',
+    b'\xfe\xed\xfa\xce',
+    b'\xca\xfe\xba\xbe',
+    b'\xbe\xba\xfe\xca',
+)
 
 
-def build_open_folder_app(staging_dir, version):
+def is_macho_file(path: Path) -> bool:
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        with path.open('rb') as stream:
+            return stream.read(4) in MACHO_MAGICS
+    except OSError:
+        return False
+
+
+def codesign_macos_bundle(bundle: Path, sign_identity: str | None = None, entitlements: Path | None = None):
+    identity = (sign_identity or '').strip()
+    if not identity:
+        subprocess.run(['codesign', '--force', '--deep', '--sign', '-', str(bundle)], check=True)
+        subprocess.run(['codesign', '--verify', '--deep', '--strict', str(bundle)], check=True)
+        return
+    ent = entitlements if (entitlements and entitlements.is_file()) else None
+    main_exec = None
+    info_plist = bundle / 'Contents/Info.plist'
+    if info_plist.is_file():
+        try:
+            exe_name = plistlib.loads(info_plist.read_bytes()).get('CFBundleExecutable')
+            if exe_name:
+                main_exec = (bundle / 'Contents/MacOS' / exe_name).resolve()
+        except Exception:
+            pass
+    nested_macho = []
+    for path in sorted(bundle.rglob('*'), key=lambda p: len(p.parts), reverse=True):
+        if not is_macho_file(path):
+            continue
+        if main_exec and path.resolve() == main_exec:
+            continue
+        nested_macho.append(path)
+    for path in nested_macho:
+        cmd = ['codesign', '--force', '--options', 'runtime', '--timestamp', '--sign', identity]
+        if ent and os.access(path, os.X_OK) and path.suffix not in ('.so', '.dylib'):
+            cmd += ['--entitlements', str(ent)]
+        cmd.append(str(path))
+        subprocess.run(cmd, check=True)
+    cmd = ['codesign', '--force', '--options', 'runtime', '--timestamp', '--sign', identity]
+    if ent:
+        cmd += ['--entitlements', str(ent)]
+    cmd.append(str(bundle))
+    subprocess.run(cmd, check=True)
+    subprocess.run(['codesign', '--verify', '--deep', '--strict', '--verbose=2', str(bundle)], check=True)
+
+
+def build_open_folder_app(staging_dir, version, sign_identity=None, entitlements=None):
     from PIL import Image, ImageDraw
     app_dir = staging_dir / '다른 폴더 열기.app'
     shutil.rmtree(app_dir, ignore_errors=True)
@@ -70,15 +126,12 @@ def build_open_folder_app(staging_dir, version):
         'LSMinimumSystemVersion': '14.0',
         'LSUIElement': True,
         'NSHighResolutionCapable': True,
+        'NSAppleEventsUsageDescription': '선택한 폴더를 Finder로 열고 소리숲 앱을 설치하기 위해 AppleEvents 권한이 필요합니다.',
     }
     with (app_dir / 'Contents' / 'Info.plist').open('wb') as f:
         plistlib.dump(info_plist, f)
 
-    script = '''#!/bin/sh
-DMG_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
-APP_SRC="$DMG_DIR/SoriSoop.app"
-/usr/bin/osascript - "$APP_SRC" <<'APPLESCRIPT'
-on run argv
+    applescript_body = '''on run argv
     set appSrc to item 1 of argv
     try
         set chosenFolder to choose folder with prompt "소리숲(SoriSoop)을 설치하거나 열 다른 폴더를 선택하세요:"
@@ -108,16 +161,60 @@ on run argv
         end tell
     end if
 end run
-APPLESCRIPT
 '''
+    applescript_path = res_dir / 'open_other_folder.applescript'
+    applescript_path.write_text(applescript_body, encoding='utf-8')
+
     exe_path = macos_dir / 'open_other_folder'
-    exe_path.write_text(script, encoding='utf-8')
-    exe_path.chmod(0o755)
-    subprocess.run(['codesign', '--force', '--deep', '--sign', '-', str(app_dir)], check=True)
+    clang = shutil.which('clang')
+    if clang:
+        c_src = ROOT / 'build/open_other_folder.c'
+        c_src.parent.mkdir(parents=True, exist_ok=True)
+        c_src.write_text('''#include <libgen.h>
+#include <limits.h>
+#include <mach-o/dyld.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+int main(void) {
+    char raw[PATH_MAX];
+    uint32_t sz = sizeof(raw);
+    if (_NSGetExecutablePath(raw, &sz) != 0) return 1;
+    char resolved[PATH_MAX];
+    if (!realpath(raw, resolved)) return 1;
+    char buf1[PATH_MAX], buf2[PATH_MAX], buf3[PATH_MAX];
+    strncpy(buf1, resolved, PATH_MAX - 1); buf1[PATH_MAX - 1] = '\\0';
+    char *macos_dir = dirname(buf1);
+    strncpy(buf2, macos_dir, PATH_MAX - 1); buf2[PATH_MAX - 1] = '\\0';
+    char *contents_dir = dirname(buf2);
+    strncpy(buf3, contents_dir, PATH_MAX - 1); buf3[PATH_MAX - 1] = '\\0';
+    char *app_dir = dirname(buf3);
+    char buf4[PATH_MAX];
+    strncpy(buf4, app_dir, PATH_MAX - 1); buf4[PATH_MAX - 1] = '\\0';
+    char *dmg_dir = dirname(buf4);
+    char script_path[PATH_MAX], app_src[PATH_MAX];
+    snprintf(script_path, sizeof(script_path), "%s/Resources/open_other_folder.applescript", contents_dir);
+    snprintf(app_src, sizeof(app_src), "%s/SoriSoop.app", dmg_dir);
+    execl("/usr/bin/osascript", "osascript", script_path, app_src, (char *)NULL);
+    return 1;
+}
+''', encoding='utf-8')
+        subprocess.run([clang, '-arch', 'arm64', '-O2', '-mmacosx-version-min=14.0', str(c_src), '-o', str(exe_path)], check=True)
+    else:
+        script = '''#!/bin/sh
+CONTENTS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+DMG_DIR="$(cd "$CONTENTS_DIR/../.." && pwd)"
+exec /usr/bin/osascript "$CONTENTS_DIR/Resources/open_other_folder.applescript" "$DMG_DIR/SoriSoop.app"
+'''
+        exe_path.write_text(script, encoding='utf-8')
+        exe_path.chmod(0o755)
+    codesign_macos_bundle(app_dir, sign_identity=sign_identity, entitlements=entitlements)
     subprocess.run(['SetFile', '-a', 'E', str(app_dir)], check=False)
 
 
-def build_dmg_background(out_path, version):
+def build_dmg_background(out_path, version, signed=False):
     from PIL import Image, ImageDraw, ImageFont
     scale = 2
     w, h = 740 * scale, 430 * scale
@@ -223,7 +320,11 @@ def build_dmg_background(out_path, version):
         width=2 * scale,
     )
     guide_text = "소리숲 아이콘을 Applications로 드래그하거나 오른쪽 '다른 폴더 열기'를 실행하세요"
-    tip_text = "처음 실행 시 보안 안내가 뜨면 앱 아이콘을 우클릭(Control+클릭)한 뒤 '열기'를 선택해 주세요"
+    tip_text = (
+        "Apple 개발자 서명 및 공증(Notarization)이 완료된 앱입니다 · Apple Silicon (macOS 14 이상)"
+        if signed
+        else "처음 실행 시 보안 안내가 뜨면 앱 아이콘을 우클릭(Control+클릭)한 뒤 '열기'를 선택해 주세요"
+    )
     draw.text((w // 2, 346 * scale), guide_text, font=font_guide, fill=(36, 70, 50, 255), anchor='mm')
     draw.text((w // 2, 371 * scale), tip_text, font=font_tip, fill=(82, 108, 88, 255), anchor='mm')
 
@@ -288,20 +389,28 @@ def main():
     subprocess.run(args,cwd=ROOT,check=True)
     artifacts=ROOT/'artifacts';artifacts.mkdir(exist_ok=True)
     if sys.platform=='darwin':
+        sign_identity=os.environ.get('APPLE_SIGN_IDENTITY','').strip() or None
+        notary_profile=os.environ.get('APPLE_NOTARY_PROFILE','').strip() or None
         bundle=ROOT/'dist/SoriSoop.app'
         info=bundle/'Contents/Info.plist'
         with info.open('rb') as stream:config=plistlib.load(stream)
-        config.update(CFBundleDisplayName='소리숲',CFBundleShortVersionString=VERSION,CFBundleVersion=VERSION,LSMinimumSystemVersion='14.0',NSHighResolutionCapable=True)
+        config.update(
+            CFBundleDisplayName='소리숲',
+            CFBundleShortVersionString=VERSION,
+            CFBundleVersion=VERSION,
+            LSMinimumSystemVersion='14.0',
+            NSHighResolutionCapable=True,
+            NSAppleEventsUsageDescription='오류 알림 표시를 위해 AppleEvents 권한이 필요할 수 있습니다.',
+        )
         with info.open('wb') as stream:plistlib.dump(config,stream)
-        subprocess.run(['codesign','--force','--deep','--sign','-',str(bundle)],check=True)
-        subprocess.run(['codesign','--verify','--deep','--strict',str(bundle)],check=True)
+        codesign_macos_bundle(bundle, sign_identity=sign_identity, entitlements=MACOS_ENTITLEMENTS)
         staging=ROOT/'build/dmg';shutil.rmtree(staging,ignore_errors=True);staging.mkdir()
         shutil.copytree(bundle,staging/'SoriSoop.app',symlinks=True);(staging/'Applications').symlink_to('/Applications')
-        build_open_folder_app(staging, VERSION)
+        build_open_folder_app(staging, VERSION, sign_identity=sign_identity, entitlements=MACOS_ENTITLEMENTS)
         shutil.copy2(ROOT/'RELEASE_README.txt',staging/'먼저 읽어주세요.txt')
         subprocess.run(['SetFile','-a','V',str(staging/'먼저 읽어주세요.txt')],check=False)
         bg_path=staging/'.background'/'background.png'
-        build_dmg_background(bg_path, VERSION)
+        build_dmg_background(bg_path, VERSION, signed=bool(sign_identity))
         shutil.copy2(icon,staging/'.VolumeIcon.icns')
         subprocess.run(['SetFile','-a','C',str(staging)],check=False)
         rw_dmg=ROOT/'build'/'SoriSoop-rw.dmg'
@@ -360,6 +469,13 @@ def main():
         artifact.unlink(missing_ok=True)
         subprocess.run(['hdiutil','convert',str(rw_dmg),'-format','UDZO','-imagekey','zlib-level=9','-o',str(artifact)],check=True)
         rw_dmg.unlink(missing_ok=True)
+        if sign_identity:
+            subprocess.run(['codesign','--force','--timestamp','--sign',sign_identity,str(artifact)],check=True)
+            subprocess.run(['codesign','--verify','--verbose=2',str(artifact)],check=True)
+            if notary_profile:
+                subprocess.run(['xcrun','notarytool','submit',str(artifact),'--keychain-profile',notary_profile,'--wait'],check=True)
+                subprocess.run(['xcrun','stapler','staple',str(artifact)],check=True)
+                subprocess.run(['xcrun','stapler','validate',str(artifact)],check=True)
     elif sys.platform=='win32':
         shutil.copy2(ROOT/'RELEASE_README.txt',ROOT/'dist/SoriSoop/먼저 읽어주세요.txt')
         subprocess.run(['pwsh','-NoProfile','-File',str(ROOT/'scripts/prepare_windows_dependencies.ps1')],check=True)

@@ -1,10 +1,10 @@
-소리숲 1.3.0
+소리숲 2.4.0
 Copyright © 2026 크리에이터 요셉 (creatorjoseph@kakao.com)
 https://github.com/creatorjosephkr/sori-soop
 
 Mac: DMG를 열고 앱을 설치할 드라이브의 폴더로 SoriSoop.app을 복사한 뒤 실행하세요.
 Apple Silicon / macOS 14 이상을 대상으로 합니다.
-Windows: SoriSoop-1.3.0-windows-x64-setup.exe를 실행하고 화면 안내에 따라 설치하세요.
+Windows: SoriSoop-2.4.0-windows-x64-setup.exe를 실행하고 화면 안내에 따라 설치하세요.
 Windows 10 버전 2004 이상 또는 Windows 11의 x64 PC가 필요합니다.
 Python을 포함한 앱과 바로가기를 설치하고, 필요한 경우 WebView2와 Visual C++ 실행 도구를 함께 설치합니다.
 Windows 권한 요청이 나타나면 허용해 주세요. 폴더 복사나 별도 도구 다운로드는 필요하지 않습니다.
@@ -33,8 +33,8 @@ Windows 노래 생성은 NVIDIA GPU(VRAM 6GB 이상) 감지 시 CUDA 12.8 실행
 GPU 실행 검사에 실패하면 설치 로그에 오류를 표시합니다. NVIDIA 드라이버 업데이트 후 다시 준비하세요.
 NVIDIA GPU가 없거나 CPU 실행 방식을 선택한 경우 노래 생성은 오래 걸릴 수 있습니다.
 
-이 배포본에는 Apple Developer ID 공증 또는 Windows Authenticode 서명이 없습니다.
-운영체제에서 출처 확인 안내가 표시될 수 있습니다.
+macOS 배포본은 Apple Developer ID 코드 서명 및 공증(Notarization)이 적용되어 있습니다.
+Windows 배포본에는 Authenticode 서명이 없어 SmartScreen 출처 확인 안내가 표시될 수 있습니다.
 
 모델·실행 환경·다운로드 캐시는 앱 설치 위치의 SoriSoop Data 폴더에 저장합니다.
 음악·설정·기록·로그는 사용자 홈의 .local-music-studio 폴더에 보관합니다.
